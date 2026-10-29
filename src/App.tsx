@@ -39,6 +39,7 @@ import {
   isValueMatch,
   matchesSearchQuery,
 } from './utils/analytics';
+import { fetchApiJson } from './utils/apiClient';
 
 const FAVORITES_STORAGE_KEY = 'quotappg_favorites_v1';
 const PPG_MODE_STORAGE_KEY = 'quotappg_ppg_mode_v1';
@@ -153,6 +154,7 @@ export default function App() {
   });
 
   const inFlightHydrationRef = useRef<Set<string>>(new Set());
+  const loadRequestSeqRef = useRef<number>(0);
 
   // Subscribe to Firebase Auth
   useEffect(() => {
@@ -275,6 +277,7 @@ export default function App() {
   }, []);
 
   const loadMatches = useCallback(async (offset: number, forceRefresh = false) => {
+    const requestId = ++loadRequestSeqRef.current;
     if (forceRefresh) {
       setIsRefreshing(true);
     } else {
@@ -284,11 +287,12 @@ export default function App() {
 
     try {
       const url = `/api/matches?day=${offset}${forceRefresh ? '&refresh=1' : ''}`;
-      const res = await fetch(url);
-      if (!res.ok) {
-        throw new Error(`Errore HTTP ${res.status}`);
-      }
-      const data: MatchesResponse = await res.json();
+      const data = await fetchApiJson<MatchesResponse>(url, undefined, {
+        maxRetries: 4,
+      });
+
+      if (requestId !== loadRequestSeqRef.current) return;
+
       inFlightHydrationRef.current.clear();
 
       if (localStorage.getItem(SELECTED_LEAGUES_STORAGE_KEY) === null) {
@@ -308,13 +312,19 @@ export default function App() {
       setDateLabel(data.dateLabel);
       setFetchedAt(data.fetchedAt);
     } catch (err) {
-      console.error('Failed to fetch matches:', err);
+      if (requestId !== loadRequestSeqRef.current) return;
+      console.warn(
+        'Feed partite temporaneamente non raggiungibile:',
+        err instanceof Error ? err.message : String(err)
+      );
       setErrorMessage(
         'Impossibile connettersi al feed delle partite in questo istante. Riprova tra pochi secondi.'
       );
     } finally {
-      setIsLoading(false);
-      setIsRefreshing(false);
+      if (requestId === loadRequestSeqRef.current) {
+        setIsLoading(false);
+        setIsRefreshing(false);
+      }
     }
   }, []);
 
@@ -590,22 +600,19 @@ export default function App() {
       }
 
       try {
-        const res = await fetch('/api/matches/hydrate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            matchIds: neededIds,
-            items: neededItems,
-            dayOffset,
-          }),
-        });
-        if (!res.ok) {
-          for (const id of neededIds) {
-            inFlightHydrationRef.current.delete(id);
-          }
-          return;
-        }
-        const data: { matches?: MatchItem[] } = await res.json();
+        const data = await fetchApiJson<{ matches?: MatchItem[] }>(
+          '/api/matches/hydrate',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              matchIds: neededIds,
+              items: neededItems,
+              dayOffset,
+            }),
+          },
+          { maxRetries: 2 }
+        );
         if (!data.matches || data.matches.length === 0) return;
 
         const updatedMap = new Map(data.matches.map((m) => [m.id, m]));

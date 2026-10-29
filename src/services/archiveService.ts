@@ -23,6 +23,7 @@ import type {
   MatchStatusType,
   SyncedMatchPayload,
 } from '../types/match';
+import { fetchApiJson } from '../utils/apiClient';
 
 function sanitizeId(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -259,21 +260,22 @@ export async function hydrateMatchesBeforeArchive(
       `Completamento PPG e quote (${Math.min(i + slice.length, unhydratedItems.length)}/${unhydratedItems.length})...`
     );
     try {
-      const res = await fetch('/api/matches/hydrate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          matchIds: sliceIds,
-          items: slice,
-          dayOffset,
-        }),
-      });
-      if (res.ok) {
-        const data: { matches?: MatchItem[] } = await res.json();
-        if (data.matches) {
-          for (const updated of data.matches) {
-            cloneMap.set(updated.id, updated);
-          }
+      const data = await fetchApiJson<{ matches?: MatchItem[] }>(
+        '/api/matches/hydrate',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            matchIds: sliceIds,
+            items: slice,
+            dayOffset,
+          }),
+        },
+        { maxRetries: 2 }
+      );
+      if (data.matches) {
+        for (const updated of data.matches) {
+          cloneMap.set(updated.id, updated);
         }
       }
     } catch {
@@ -516,25 +518,26 @@ export async function syncArchivedDayResults(params: {
       `Recupero risultati finali e quote chiusura (${Math.min(i + slice.length, pendingMatches.length)}/${pendingMatches.length})...`
     );
 
-    const res = await fetch('/api/matches/sync-results', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        dateKey: archive.dateKey,
-        items: slice.map((m) => ({
-          matchId: m.matchId,
-          kickoffTimestamp: m.kickoffTimestamp,
-          homeTeam: m.homeTeam,
-          awayTeam: m.awayTeam,
-        })),
-      }),
-    });
+    const data = await fetchApiJson<{ synced?: SyncedMatchPayload[] }>(
+      '/api/matches/sync-results',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dateKey: archive.dateKey,
+          items: slice.map((m) => ({
+            matchId: m.matchId,
+            kickoffTimestamp: m.kickoffTimestamp,
+            homeTeam: m.homeTeam,
+            awayTeam: m.awayTeam,
+          })),
+        }),
+      },
+      { maxRetries: 2 }
+    );
 
-    if (res.ok) {
-      const data: { synced?: SyncedMatchPayload[] } = await res.json();
-      for (const s of data.synced ?? []) {
-        syncedById.set(s.matchId, s);
-      }
+    for (const s of data.synced ?? []) {
+      syncedById.set(s.matchId, s);
     }
   }
 
