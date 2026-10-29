@@ -40,6 +40,12 @@ import {
   matchesSearchQuery,
 } from './utils/analytics';
 import { fetchApiJson } from './utils/apiClient';
+import {
+  clampDateKeyAroundToday,
+  diffIsoDateKeys,
+  formatFullItalianDate,
+  getTodayDateKeyRome,
+} from './utils/dateUtils';
 
 const FAVORITES_STORAGE_KEY = 'quotappg_favorites_v1';
 const PPG_MODE_STORAGE_KEY = 'quotappg_ppg_mode_v1';
@@ -72,12 +78,21 @@ export default function App() {
     setIsDark((prev) => !prev);
   }, []);
 
-  const [activeTab, setActiveTab] = useState<ViewTab>('today');
-  const [dayOffset, setDayOffset] = useState<number>(0);
+  const [activeTab, setActiveTab] = useState<ViewTab>('matches');
+  const [todayDateKey, setTodayDateKey] = useState<string>(() => getTodayDateKeyRome());
+  const [selectedDateKey, setSelectedDateKey] = useState<string>(() =>
+    getTodayDateKeyRome()
+  );
+  const dayOffset = useMemo(
+    () => diffIsoDateKeys(selectedDateKey, todayDateKey),
+    [selectedDateKey, todayDateKey]
+  );
 
   const [matches, setMatches] = useState<MatchItem[]>([]);
-  const [dateKey, setDateKey] = useState<string>('');
-  const [dateLabel, setDateLabel] = useState<string>('');
+  const [dateKey, setDateKey] = useState<string>(() => getTodayDateKeyRome());
+  const [dateLabel, setDateLabel] = useState<string>(() =>
+    formatFullItalianDate(getTodayDateKeyRome())
+  );
   const [fetchedAt, setFetchedAt] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
@@ -276,72 +291,90 @@ export default function App() {
     });
   }, []);
 
-  const loadMatches = useCallback(async (offset: number, forceRefresh = false) => {
-    const requestId = ++loadRequestSeqRef.current;
-    if (forceRefresh) {
-      setIsRefreshing(true);
-    } else {
-      setIsLoading(true);
-    }
-    setErrorMessage(null);
+  const loadMatches = useCallback(
+    async (targetDateKey: string, forceRefresh = false) => {
+      const requestId = ++loadRequestSeqRef.current;
+      const freshToday = getTodayDateKeyRome();
+      setTodayDateKey(freshToday);
 
-    try {
-      const url = `/api/matches?day=${offset}${forceRefresh ? '&refresh=1' : ''}`;
-      const data = await fetchApiJson<MatchesResponse>(url, undefined, {
-        maxRetries: 4,
-      });
+      if (forceRefresh) {
+        setIsRefreshing(true);
+      } else {
+        setIsLoading(true);
+      }
+      setErrorMessage(null);
+      setDateKey(targetDateKey);
+      setDateLabel(formatFullItalianDate(targetDateKey));
 
-      if (requestId !== loadRequestSeqRef.current) return;
-
-      inFlightHydrationRef.current.clear();
-
-      if (localStorage.getItem(SELECTED_LEAGUES_STORAGE_KEY) === null) {
-        setSelectedLeagueKeys((prev) => {
-          const next = new Set(prev);
-          for (const m of data.matches) {
-            if (m.isPinnedLeague || m.leaguePriority === 1) {
-              next.add(m.leagueKey);
-            }
-          }
-          return next;
+      try {
+        const url = `/api/matches?date=${encodeURIComponent(targetDateKey)}${
+          forceRefresh ? '&refresh=1' : ''
+        }`;
+        const data = await fetchApiJson<MatchesResponse>(url, undefined, {
+          maxRetries: 4,
         });
-      }
 
-      setMatches(data.matches);
-      setDateKey(data.dateKey);
-      setDateLabel(data.dateLabel);
-      setFetchedAt(data.fetchedAt);
-    } catch (err) {
-      if (requestId !== loadRequestSeqRef.current) return;
-      console.warn(
-        'Feed partite temporaneamente non raggiungibile:',
-        err instanceof Error ? err.message : String(err)
-      );
-      setErrorMessage(
-        'Impossibile connettersi al feed delle partite in questo istante. Riprova tra pochi secondi.'
-      );
-    } finally {
-      if (requestId === loadRequestSeqRef.current) {
-        setIsLoading(false);
-        setIsRefreshing(false);
+        if (requestId !== loadRequestSeqRef.current) return;
+
+        inFlightHydrationRef.current.clear();
+
+        if (localStorage.getItem(SELECTED_LEAGUES_STORAGE_KEY) === null) {
+          setSelectedLeagueKeys((prev) => {
+            const next = new Set(prev);
+            for (const m of data.matches) {
+              if (m.isPinnedLeague || m.leaguePriority === 1) {
+                next.add(m.leagueKey);
+              }
+            }
+            return next;
+          });
+        }
+
+        setMatches(data.matches);
+        setDateKey(data.dateKey);
+        setDateLabel(data.dateLabel);
+        setFetchedAt(data.fetchedAt);
+      } catch (err) {
+        if (requestId !== loadRequestSeqRef.current) return;
+        console.warn(
+          'Feed partite temporaneamente non raggiungibile:',
+          err instanceof Error ? err.message : String(err)
+        );
+        setErrorMessage(
+          'Impossibile connettersi al feed delle partite in questo istante. Riprova tra pochi secondi.'
+        );
+      } finally {
+        if (requestId === loadRequestSeqRef.current) {
+          setIsLoading(false);
+          setIsRefreshing(false);
+        }
       }
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
-    void loadMatches(dayOffset, false);
-  }, [dayOffset, loadMatches]);
+    void loadMatches(selectedDateKey, false);
+  }, [selectedDateKey, loadMatches]);
+
+  // Toggle between past and future days without resetting active view, filters, search, or sort
+  const handleSelectDateKey = useCallback(
+    (nextRawDateKey: string) => {
+      const freshToday = getTodayDateKeyRome();
+      setTodayDateKey(freshToday);
+      const clamped = clampDateKeyAroundToday(nextRawDateKey, freshToday);
+      setSelectedDateKey(clamped);
+      setSelectedMatchId(null);
+
+      if (activeTab === 'archive' && archives.some((a) => a.dateKey === clamped)) {
+        setSelectedArchiveDateKey(clamped);
+      }
+    },
+    [activeTab, archives]
+  );
 
   const handleSelectTab = (tab: ViewTab) => {
     setActiveTab(tab);
-    setVisibleLimit(100);
-    if (tab === 'today' && dayOffset !== 0) {
-      setDayOffset(0);
-    } else if (tab === 'tomorrow' && dayOffset !== 1) {
-      setDayOffset(1);
-    } else if (tab === 'yesterday' && dayOffset !== -1) {
-      setDayOffset(-1);
-    }
   };
 
   const handleSort = (field: SortField) => {
@@ -369,9 +402,7 @@ export default function App() {
     setOddsFilter('all');
     setStatusFilter('all');
     if (activeTab === 'favorites') {
-      setActiveTab(
-        dayOffset === 1 ? 'tomorrow' : dayOffset === -1 ? 'yesterday' : 'today'
-      );
+      setActiveTab('matches');
     }
   };
 
@@ -608,6 +639,7 @@ export default function App() {
             body: JSON.stringify({
               matchIds: neededIds,
               items: neededItems,
+              dateKey: selectedDateKey,
               dayOffset,
             }),
           },
@@ -631,6 +663,7 @@ export default function App() {
     visibleLimit,
     selectedMatchId,
     matches,
+    selectedDateKey,
     dayOffset,
   ]);
 
@@ -770,10 +803,14 @@ export default function App() {
       <TopBar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
+        selectedDateKey={selectedDateKey}
+        todayDateKey={todayDateKey}
+        onSelectDateKey={handleSelectDateKey}
         favoritesCount={statsSummary.favInDayCount}
         archivesCount={archives.length}
+        isLoading={isLoading}
         isRefreshing={isRefreshing}
-        onRefresh={() => void loadMatches(dayOffset, true)}
+        onRefresh={() => void loadMatches(selectedDateKey, true)}
       />
 
       {activeTab === 'archive' ? (
@@ -928,7 +965,7 @@ export default function App() {
                 <span>{errorMessage}</span>
                 <button
                   type="button"
-                  onClick={() => void loadMatches(dayOffset, true)}
+                  onClick={() => void loadMatches(selectedDateKey, true)}
                   className="px-2.5 py-1 font-semibold bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 rounded hover:bg-rose-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                 >
                   Riprova

@@ -119,7 +119,7 @@ export interface MatchesResponse {
 
 export type PPGMode = 'overall' | 'split';
 
-export type ViewTab = 'today' | 'tomorrow' | 'yesterday' | 'favorites' | 'archive';
+export type ViewTab = 'matches' | 'favorites' | 'archive';
 
 export type SortField =
   | 'league'

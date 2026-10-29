@@ -130,7 +130,7 @@ interface DailyCacheEntry {
 const hydrationCache = new Map<string, HydrationPayload>();
 const leagueStandingsCache = new Map<string, LeagueStandingsEntry>();
 const leagueStandingsInFlight = new Map<string, Promise<LeagueStandingsEntry>>();
-const dailyCache = new Map<number, DailyCacheEntry>();
+const dailyCache = new Map<string, DailyCacheEntry>();
 const scoreTrendCache = new Map<
   string,
   { fetchedAt: number; items: ScoreTrendMatchEntry[] }
@@ -329,25 +329,17 @@ function formatShortDateRome(unixSeconds: number): string {
   }
 }
 
-function getDateLabelForOffset(dayOffset: number): string {
-  const target = new Date(Date.now() + dayOffset * 86400 * 1000);
-  return new Intl.DateTimeFormat('it-IT', {
-    timeZone: 'Europe/Rome',
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  }).format(target);
-}
+const ROME_TZ = 'Europe/Rome';
+const MIN_ALLOWED_DAY_OFFSET = -60;
+const MAX_ALLOWED_DAY_OFFSET = 60;
 
-function getDateKeyForOffset(dayOffset: number): string {
-  const target = new Date(Date.now() + dayOffset * 86400 * 1000);
+function getDateKeyFromEpochMsRome(epochMs: number): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Europe/Rome',
+    timeZone: ROME_TZ,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(target);
+  }).formatToParts(new Date(epochMs));
 
   const yyyy = parts.find((p) => p.type === 'year')?.value || '2026';
   const mm = parts.find((p) => p.type === 'month')?.value || '01';
@@ -355,8 +347,99 @@ function getDateKeyForOffset(dayOffset: number): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
-function getScoreTrendDateString(dayOffset: number): string {
-  return getDateKeyForOffset(dayOffset).replace(/-/g, '');
+function getTodayDateKeyRome(): string {
+  return getDateKeyFromEpochMsRome(Date.now());
+}
+
+function getDateKeyFromTimestampRome(unixSeconds: number): string {
+  return getDateKeyFromEpochMsRome(unixSeconds * 1000);
+}
+
+function parseIsoDateKeyParts(
+  dateKey: string
+): { year: number; month: number; day: number } | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
+  const [yStr, mStr, dStr] = dateKey.split('-');
+  const year = Number.parseInt(yStr, 10);
+  const month = Number.parseInt(mStr, 10);
+  const day = Number.parseInt(dStr, 10);
+  if (
+    !Number.isFinite(year) ||
+    !Number.isFinite(month) ||
+    !Number.isFinite(day) ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return null;
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() + 1 !== month ||
+    dt.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return { year, month, day };
+}
+
+function shiftIsoDateKey(dateKey: string, deltaDays: number): string {
+  const parsed = parseIsoDateKeyParts(dateKey);
+  if (!parsed) return getTodayDateKeyRome();
+  const dt = new Date(
+    Date.UTC(parsed.year, parsed.month - 1, parsed.day + deltaDays, 12, 0, 0)
+  );
+  const yyyy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function diffIsoDateKeys(targetDateKey: string, baseDateKey: string): number {
+  const t = parseIsoDateKeyParts(targetDateKey);
+  const b = parseIsoDateKeyParts(baseDateKey);
+  if (!t || !b) return 0;
+  const tMs = Date.UTC(t.year, t.month - 1, t.day);
+  const bMs = Date.UTC(b.year, b.month - 1, b.day);
+  return Math.round((tMs - bMs) / 86_400_000);
+}
+
+function getRomeUtcOffsetHoursForDateKey(dateKey: string): number {
+  const parsed = parseIsoDateKeyParts(dateKey);
+  const middayUtc = parsed
+    ? new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day, 12, 0, 0))
+    : new Date();
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: ROME_TZ,
+    hour: '2-digit',
+    hour12: false,
+  }).formatToParts(middayUtc);
+  const romeHour = Number.parseInt(
+    parts.find((p) => p.type === 'hour')?.value || '13',
+    10
+  );
+  const offset = romeHour - 12;
+  return offset >= 1 && offset <= 2 ? offset : 1;
+}
+
+function getDateLabelForDateKey(dateKey: string): string {
+  const parsed = parseIsoDateKeyParts(dateKey);
+  const middayUtc = parsed
+    ? new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day, 12, 0, 0))
+    : new Date();
+  return new Intl.DateTimeFormat('it-IT', {
+    timeZone: ROME_TZ,
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(middayUtc);
+}
+
+function getDateKeyForOffset(dayOffset: number): string {
+  return shiftIsoDateKey(getTodayDateKeyRome(), dayOffset);
 }
 
 function computeLeaguePriority(
@@ -712,12 +795,6 @@ async function fetchScoreTrendWindowByDateKey(
   return Array.from(merged.values());
 }
 
-async function fetchScoreTrendEntriesForDay(
-  dayOffset: number,
-  forceRefresh = false
-): Promise<ScoreTrendMatchEntry[]> {
-  return fetchScoreTrendWindowByDateKey(getDateKeyForOffset(dayOffset), forceRefresh);
-}
 
 function findScoreTrendAsianForTeamPair(
   homeTeam: string,
@@ -1435,12 +1512,7 @@ async function runConcurrentPool<T>(
   await Promise.all(runners);
 }
 
-async function fetchFlashscoreDailyMatches(dayOffset: number): Promise<MatchItem[]> {
-  const text = await fetchFlashscoreFeedText(`f_1_${dayOffset}_2_en_1`, 7500);
-  if (!text || text.length < 30 || !text.includes('~')) {
-    throw new Error('Empty or invalid Flashscore feed response');
-  }
-
+function parseFlashscoreFeedMatches(text: string): MatchItem[] {
   const blocks = text.split('~');
   const matches: MatchItem[] = [];
 
@@ -1542,6 +1614,87 @@ async function fetchFlashscoreDailyMatches(dayOffset: number): Promise<MatchItem
     matches.push(match);
   }
 
+  return matches;
+}
+
+async function fetchRawFlashscoreFeed(
+  fsDayOffset: number,
+  fsTzOffset: number
+): Promise<MatchItem[]> {
+  if (fsDayOffset < -7 || fsDayOffset > 7) return [];
+  const text = await fetchFlashscoreFeedText(
+    `f_1_${fsDayOffset}_${fsTzOffset}_en_1`,
+    7500
+  );
+  if (!text || text.length < 30 || !text.includes('~')) {
+    return [];
+  }
+  return parseFlashscoreFeedMatches(text);
+}
+
+function getDominantRomeDateKey(matches: MatchItem[]): string | null {
+  if (matches.length === 0) return null;
+  const counts = new Map<string, number>();
+  let bestKey: string | null = null;
+  let bestCount = 0;
+
+  for (const m of matches) {
+    const dk = getDateKeyFromTimestampRome(m.kickoffTimestamp);
+    const next = (counts.get(dk) || 0) + 1;
+    counts.set(dk, next);
+    if (next > bestCount) {
+      bestCount = next;
+      bestKey = dk;
+    }
+  }
+  return bestKey;
+}
+
+async function fetchFlashscoreMatchesForDateKey(
+  targetDateKey: string
+): Promise<MatchItem[]> {
+  const todayKey = getTodayDateKeyRome();
+  const nominalDay = diffIsoDateKeys(targetDateKey, todayKey);
+
+  // Flashscore daily feed covers [-7, +7] days around today
+  if (nominalDay < -8 || nominalDay > 8) {
+    throw new Error(`Date ${targetDateKey} outside Flashscore [-7, +7] window`);
+  }
+
+  // Flashscore feed timezone parameter has base 0 = UTC+1 (CET); CEST (UTC+2) = 1
+  const fsTz = getRomeUtcOffsetHoursForDateKey(targetDateKey) - 1;
+  const initialDay = Math.max(-7, Math.min(7, nominalDay));
+  const primaryList = await fetchRawFlashscoreFeed(initialDay, fsTz);
+
+  const mergedById = new Map<string, MatchItem>();
+  for (const m of primaryList) {
+    mergedById.set(m.id, m);
+  }
+
+  // Self-verify dominant Europe/Rome calendar date (handles 00:00-01:00 rollover & DST edges)
+  const dominantKey = getDominantRomeDateKey(primaryList);
+  if (dominantKey && dominantKey !== targetDateKey) {
+    const correction = diffIsoDateKeys(targetDateKey, dominantKey);
+    if (Math.abs(correction) >= 1 && Math.abs(correction) <= 2) {
+      const correctedDay = initialDay + correction;
+      if (correctedDay >= -7 && correctedDay <= 7 && correctedDay !== initialDay) {
+        const correctedList = await fetchRawFlashscoreFeed(correctedDay, fsTz);
+        for (const m of correctedList) {
+          mergedById.set(m.id, m);
+        }
+      }
+    }
+  }
+
+  // Filter strictly to matches kicking off on targetDateKey in Europe/Rome (00:00 - 23:59)
+  const matches = Array.from(mergedById.values()).filter(
+    (m) => getDateKeyFromTimestampRome(m.kickoffTimestamp) === targetDateKey
+  );
+
+  if (matches.length === 0) {
+    throw new Error(`No Flashscore matches available for ${targetDateKey}`);
+  }
+
   matches.sort((a, b) => {
     if (a.leaguePriority !== b.leaguePriority) {
       return a.leaguePriority - b.leaguePriority;
@@ -1558,9 +1711,11 @@ async function fetchFlashscoreDailyMatches(dayOffset: number): Promise<MatchItem
   return matches;
 }
 
-// Secondary Live Backup Connector via ESPN Public Soccer API
-async function fetchEspnBackupMatches(dayOffset: number): Promise<MatchItem[]> {
-  const dateParam = getScoreTrendDateString(dayOffset);
+// Secondary Live & Extended-Date Connector via ESPN Public Soccer API
+async function fetchEspnBackupMatchesByDateKey(
+  targetDateKey: string
+): Promise<MatchItem[]> {
+  const dateParam = targetDateKey.replace(/-/g, '');
 
   const leagues = [
     { slug: 'ita.1', country: 'Italia', countryRaw: 'Italy', name: 'Serie A', prio: 1, pinned: true },
@@ -1568,7 +1723,9 @@ async function fetchEspnBackupMatches(dayOffset: number): Promise<MatchItem[]> {
     { slug: 'ita.coppa_italia', country: 'Italia', countryRaw: 'Italy', name: 'Coppa Italia', prio: 1, pinned: true },
     { slug: 'uefa.champions', country: 'Europa', countryRaw: 'Europe', name: 'Champions League', prio: 1, pinned: true },
     { slug: 'uefa.europa', country: 'Europa', countryRaw: 'Europe', name: 'Europa League', prio: 1, pinned: true },
+    { slug: 'uefa.europa.conf', country: 'Europa', countryRaw: 'Europe', name: 'Conference League', prio: 1, pinned: true },
     { slug: 'eng.1', country: 'Inghilterra', countryRaw: 'England', name: 'Premier League', prio: 1, pinned: true },
+    { slug: 'eng.2', country: 'Inghilterra', countryRaw: 'England', name: 'Championship', prio: 1, pinned: true },
     { slug: 'eng.league_cup', country: 'Inghilterra', countryRaw: 'England', name: 'EFL Cup', prio: 1, pinned: true },
     { slug: 'esp.1', country: 'Spagna', countryRaw: 'Spain', name: 'LaLiga', prio: 1, pinned: true },
     { slug: 'ger.1', country: 'Germania', countryRaw: 'Germany', name: 'Bundesliga', prio: 1, pinned: true },
@@ -1578,7 +1735,7 @@ async function fetchEspnBackupMatches(dayOffset: number): Promise<MatchItem[]> {
     { slug: 'bra.1', country: 'Brasile', countryRaw: 'Brazil', name: 'Serie A', prio: 2, pinned: true },
   ];
 
-  const results: MatchItem[] = [];
+  const resultsById = new Map<string, MatchItem>();
 
   await Promise.all(
     leagues.map(async (lg) => {
@@ -1613,6 +1770,10 @@ async function fetchEspnBackupMatches(dayOffset: number): Promise<MatchItem[]> {
         };
 
         for (const ev of data.events ?? []) {
+          if (!ev.date || !ev.id) continue;
+          const ts = Math.floor(new Date(ev.date).getTime() / 1000);
+          if (getDateKeyFromTimestampRome(ts) !== targetDateKey) continue;
+
           const comp = ev.competitions?.[0];
           if (!comp?.competitors || comp.competitors.length < 2) continue;
           const homeC =
@@ -1667,18 +1828,16 @@ async function fetchEspnBackupMatches(dayOffset: number): Promise<MatchItem[]> {
               }
             : null;
 
-          const ts = ev.date
-            ? Math.floor(new Date(ev.date).getTime() / 1000)
-            : Math.floor(Date.now() / 1000);
           const st = comp.status?.type?.state;
           const status: MatchItem['status'] =
             st === 'in' ? 'live' : st === 'post' ? 'finished' : 'scheduled';
 
           const homeOverall = parseFormStr(homeC.form);
           const awayOverall = parseFormStr(awayC.form);
+          const matchId = `espn-${ev.id}`;
 
-          results.push({
-            id: `espn-${ev.id}`,
+          resultsById.set(matchId, {
+            id: matchId,
             kickoffTimestamp: ts,
             kickoffTime: formatTimeRome(ts),
             status,
@@ -1726,15 +1885,16 @@ async function fetchEspnBackupMatches(dayOffset: number): Promise<MatchItem[]> {
     })
   );
 
+  const results = Array.from(resultsById.values());
   results.sort((a, b) => a.kickoffTimestamp - b.kickoffTimestamp);
   return results;
 }
 
-export async function getDailyMatchesWithHydration(
-  dayOffset: number,
+export async function getDailyMatchesByDateKey(
+  targetDateKey: string,
   forceRefresh = false
 ): Promise<DailyCacheEntry> {
-  const existing = dailyCache.get(dayOffset);
+  const existing = dailyCache.get(targetDateKey);
   if (!forceRefresh && existing && Date.now() - existing.fetchedAt < DAILY_TTL_MS) {
     for (const m of existing.matches) {
       if (!m.hydrated) {
@@ -1748,12 +1908,11 @@ export async function getDailyMatchesWithHydration(
   let source: 'flashscore' | 'live-backup' = 'flashscore';
 
   const [matchesResult, stEntries] = await Promise.all([
-    fetchFlashscoreDailyMatches(dayOffset).catch(async (err) => {
-      console.error('Flashscore primary feed error, engaging live backup:', err);
+    fetchFlashscoreMatchesForDateKey(targetDateKey).catch(async () => {
       source = 'live-backup';
-      return fetchEspnBackupMatches(dayOffset);
+      return fetchEspnBackupMatchesByDateKey(targetDateKey);
     }),
-    fetchScoreTrendEntriesForDay(dayOffset, forceRefresh),
+    fetchScoreTrendWindowByDateKey(targetDateKey, forceRefresh),
   ]);
 
   const matches = matchesResult;
@@ -1767,9 +1926,6 @@ export async function getDailyMatchesWithHydration(
   }
 
   if (source === 'flashscore') {
-    // On Vercel Serverless, keep initial pre-hydration tight so GET /api/matches
-    // always responds in ~2s well inside Hobby function limits; the client
-    // progressively hydrates remaining visible rows via POST /api/matches/hydrate.
     const initialCount = IS_SERVERLESS ? 10 : 32;
     const unhydratedPriority = matches.filter((m) => !m.hydrated).slice(0, initialCount);
 
@@ -1797,15 +1953,22 @@ export async function getDailyMatchesWithHydration(
 
   const entry: DailyCacheEntry = {
     fetchedAt: Date.now(),
-    dateKey: getDateKeyForOffset(dayOffset),
-    dateLabel: getDateLabelForOffset(dayOffset),
+    dateKey: targetDateKey,
+    dateLabel: getDateLabelForDateKey(targetDateKey),
     source,
     scoreTrendMatchedCount,
     matches,
   };
 
-  dailyCache.set(dayOffset, entry);
+  dailyCache.set(targetDateKey, entry);
   return entry;
+}
+
+export async function getDailyMatchesWithHydration(
+  dayOffset: number,
+  forceRefresh = false
+): Promise<DailyCacheEntry> {
+  return getDailyMatchesByDateKey(getDateKeyForOffset(dayOffset), forceRefresh);
 }
 
 async function fetchFlashscoreDirectResult(matchId: string): Promise<{
@@ -1857,11 +2020,30 @@ export async function handleGetMatches(
 ): Promise<void> {
   try {
     const parsedUrl = new URL(req.url || '/', 'http://localhost');
-    const rawDay = Number.parseInt(parsedUrl.searchParams.get('day') ?? '0', 10);
-    const dayOffset = Number.isNaN(rawDay) ? 0 : Math.max(-2, Math.min(2, rawDay));
+    const todayKey = getTodayDateKeyRome();
+    const rawDate = (parsedUrl.searchParams.get('date') || '').trim();
+
+    let dayOffset = 0;
+    let targetDateKey = todayKey;
+
+    if (parseIsoDateKeyParts(rawDate)) {
+      const rawDiff = diffIsoDateKeys(rawDate, todayKey);
+      dayOffset = Math.max(
+        MIN_ALLOWED_DAY_OFFSET,
+        Math.min(MAX_ALLOWED_DAY_OFFSET, rawDiff)
+      );
+      targetDateKey = shiftIsoDateKey(todayKey, dayOffset);
+    } else {
+      const rawDay = Number.parseInt(parsedUrl.searchParams.get('day') ?? '0', 10);
+      dayOffset = Number.isNaN(rawDay)
+        ? 0
+        : Math.max(MIN_ALLOWED_DAY_OFFSET, Math.min(MAX_ALLOWED_DAY_OFFSET, rawDay));
+      targetDateKey = shiftIsoDateKey(todayKey, dayOffset);
+    }
+
     const forceRefresh = parsedUrl.searchParams.get('refresh') === '1';
 
-    const entry = await getDailyMatchesWithHydration(dayOffset, forceRefresh);
+    const entry = await getDailyMatchesByDateKey(targetDateKey, forceRefresh);
     const hydratedCount = entry.matches.filter((m) => m.hydrated).length;
 
     const response: MatchesResponse = {
@@ -1897,6 +2079,7 @@ export async function handleHydrateMatches(
     const body = await readJsonBody(req);
     const rawIds = body.matchIds;
     const rawItems = body.items;
+    const rawDateKey = typeof body.dateKey === 'string' ? body.dateKey.trim() : '';
     const dayOffset = Number.parseInt(String(body.dayOffset ?? '0'), 10) || 0;
 
     // Stateless fast path (ideal for Vercel Serverless): client provides match stubs directly
@@ -1932,9 +2115,13 @@ export async function handleHydrateMatches(
       .filter((id): id is string => typeof id === 'string' && id.length > 0)
       .slice(0, 25);
 
-    let entry = dailyCache.get(dayOffset);
+    const targetDateKey = parseIsoDateKeyParts(rawDateKey)
+      ? rawDateKey
+      : getDateKeyForOffset(dayOffset);
+
+    let entry = dailyCache.get(targetDateKey);
     if (!entry) {
-      entry = await getDailyMatchesWithHydration(dayOffset, false);
+      entry = await getDailyMatchesByDateKey(targetDateKey, false);
     }
 
     const matchMap = new Map(entry.matches.map((m) => [m.id, m]));
