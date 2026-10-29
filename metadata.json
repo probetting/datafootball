@@ -1,0 +1,6 @@
+{
+  "name": "QuotaPPG",
+  "description": "Palinsesto calcistico giornaliero da Flashscore con calcolo PPG sulle ultime 5 partite, differenziale di forma, quote 1X2 e Over/Under 2.5 e ricerca rapida.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

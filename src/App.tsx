@@ -1,0 +1,960 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import { TopBar } from './components/TopBar';
+import { LeagueSidebar } from './components/LeagueSidebar';
+import {
+  MatchToolbar,
+  type OddsRangeFilter,
+  type StatusFilter,
+} from './components/MatchToolbar';
+import { MatchesTable } from './components/MatchesTable';
+import { MatchDetailDrawer } from './components/MatchDetailDrawer';
+import { ArchiveView } from './components/ArchiveView';
+import { signInWithGoogle, signOutGoogle, subscribeToAuth } from './lib/firebase';
+import {
+  deleteArchivedDay,
+  exportArchivedRecordsToCSV,
+  hydrateMatchesBeforeArchive,
+  matchItemToArchivedRecord,
+  saveDailyArchiveToCloud,
+  subscribeUserArchives,
+  syncArchivedDayResults,
+  updateArchiveNotes,
+} from './services/archiveService';
+import type {
+  ArchivedMatchRecord,
+  DailyArchiveRecord,
+  MatchItem,
+  MatchesResponse,
+  PPGMode,
+  SortDirection,
+  SortField,
+  ViewTab,
+} from './types/match';
+import {
+  DEFAULT_SELECTED_LEAGUE_KEYS,
+  getAllMatchPPGs,
+  getMatchPPGs,
+  getMin1X2Odd,
+  isValueMatch,
+  matchesSearchQuery,
+} from './utils/analytics';
+
+const FAVORITES_STORAGE_KEY = 'quotappg_favorites_v1';
+const PPG_MODE_STORAGE_KEY = 'quotappg_ppg_mode_v1';
+const SELECTED_LEAGUES_STORAGE_KEY = 'quotappg_selected_leagues_v1';
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<ViewTab>('today');
+  const [dayOffset, setDayOffset] = useState<number>(0);
+
+  const [matches, setMatches] = useState<MatchItem[]>([]);
+  const [dateKey, setDateKey] = useState<string>('');
+  const [dateLabel, setDateLabel] = useState<string>('');
+  const [fetchedAt, setFetchedAt] = useState<string>('');
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Firebase Auth & Historical Archives state
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [archives, setArchives] = useState<DailyArchiveRecord[]>([]);
+  const [selectedArchiveDateKey, setSelectedArchiveDateKey] = useState<string | null>(null);
+  const [isArchivingDay, setIsArchivingDay] = useState<boolean>(false);
+  const [isSyncingResults, setIsSyncingResults] = useState<boolean>(false);
+  const [archiveProgressText, setArchiveProgressText] = useState<string | null>(null);
+  const [archiveBanner, setArchiveBanner] = useState<{
+    type: 'success' | 'error';
+    message: string;
+    savedDateKey?: string;
+  } | null>(null);
+
+  // Saved customizable checkbox league filter
+  const [selectedLeagueKeys, setSelectedLeagueKeys] = useState<Set<string>>(() => {
+    try {
+      const saved = localStorage.getItem(SELECTED_LEAGUES_STORAGE_KEY);
+      if (saved !== null) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          return new Set(parsed);
+        }
+      }
+    } catch {
+      // Fall back to default top leagues
+    }
+    return new Set(DEFAULT_SELECTED_LEAGUE_KEYS);
+  });
+
+  const [onlyCheckedLeagues, setOnlyCheckedLeagues] = useState<boolean>(true);
+
+  // Search & Analytical Filter states
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [ppgMode, setPPGMode] = useState<PPGMode>(() => {
+    try {
+      const saved = localStorage.getItem(PPG_MODE_STORAGE_KEY);
+      return saved === 'split' ? 'split' : 'overall';
+    } catch {
+      return 'overall';
+    }
+  });
+  const [onlyAhShift, setOnlyAhShift] = useState<boolean>(false);
+  const [onlyValueMatches, setOnlyValueMatches] = useState<boolean>(false);
+  const [minDiff, setMinDiff] = useState<number>(0);
+  const [oddsFilter, setOddsFilter] = useState<OddsRangeFilter>('all');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [groupByLeague, setGroupByLeague] = useState<boolean>(true);
+
+  // Sorting & Pagination
+  const [sortField, setSortField] = useState<SortField>('league');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
+  const [visibleLimit, setVisibleLimit] = useState<number>(100);
+
+  // Sidebar & Drawer
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
+  const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+
+  // Favorites persisted in localStorage
+  const [favorites, setFavorites] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem(FAVORITES_STORAGE_KEY);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? new Set(parsed) : new Set();
+    } catch {
+      return new Set();
+    }
+  });
+
+  const inFlightHydrationRef = useRef<Set<string>>(new Set());
+
+  // Subscribe to Firebase Auth
+  useEffect(() => {
+    const unsub = subscribeToAuth((user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  // Subscribe to user's saved daily archives once authenticated
+  useEffect(() => {
+    if (!authReady || !authUser) {
+      setArchives([]);
+      return;
+    }
+    const unsub = subscribeUserArchives(authUser.uid, (list) => {
+      setArchives(list);
+      setSelectedArchiveDateKey((prev) => {
+        if (prev && list.some((item) => item.dateKey === prev)) return prev;
+        return list[0]?.dateKey ?? null;
+      });
+    });
+    return () => unsub();
+  }, [authReady, authUser]);
+
+  const persistLeagueKeys = useCallback((next: Set<string>) => {
+    try {
+      localStorage.setItem(
+        SELECTED_LEAGUES_STORAGE_KEY,
+        JSON.stringify(Array.from(next))
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleToggleLeagueKey = useCallback(
+    (leagueKey: string) => {
+      setSelectedLeagueKeys((prev) => {
+        const next = new Set(prev);
+        if (next.has(leagueKey)) next.delete(leagueKey);
+        else next.add(leagueKey);
+        persistLeagueKeys(next);
+        return next;
+      });
+      setOnlyCheckedLeagues(true);
+    },
+    [persistLeagueKeys]
+  );
+
+  const handleToggleMultipleLeagueKeys = useCallback(
+    (keys: string[], checked: boolean) => {
+      setSelectedLeagueKeys((prev) => {
+        const next = new Set(prev);
+        for (const k of keys) {
+          if (checked) next.add(k);
+          else next.delete(k);
+        }
+        persistLeagueKeys(next);
+        return next;
+      });
+      setOnlyCheckedLeagues(true);
+    },
+    [persistLeagueKeys]
+  );
+
+  const handleApplyPresetTop = useCallback(() => {
+    const next = new Set(DEFAULT_SELECTED_LEAGUE_KEYS);
+    for (const m of matches) {
+      if (m.isPinnedLeague || m.leaguePriority === 1) {
+        next.add(m.leagueKey);
+      }
+    }
+    setSelectedLeagueKeys(next);
+    persistLeagueKeys(next);
+    setOnlyCheckedLeagues(true);
+  }, [matches, persistLeagueKeys]);
+
+  const handleSelectAllToday = useCallback(() => {
+    setSelectedLeagueKeys((prev) => {
+      const next = new Set(prev);
+      for (const m of matches) {
+        next.add(m.leagueKey);
+      }
+      persistLeagueKeys(next);
+      return next;
+    });
+    setOnlyCheckedLeagues(true);
+  }, [matches, persistLeagueKeys]);
+
+  const handleClearAllLeagues = useCallback(() => {
+    const empty = new Set<string>();
+    setSelectedLeagueKeys(empty);
+    persistLeagueKeys(empty);
+    setOnlyCheckedLeagues(true);
+  }, [persistLeagueKeys]);
+
+  const handlePPGModeChange = (mode: PPGMode) => {
+    setPPGMode(mode);
+    try {
+      localStorage.setItem(PPG_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const handleToggleFavorite = useCallback((matchId: string) => {
+    setFavorites((prev) => {
+      const next = new Set(prev);
+      if (next.has(matchId)) next.delete(matchId);
+      else next.add(matchId);
+      try {
+        localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(Array.from(next)));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const loadMatches = useCallback(async (offset: number, forceRefresh = false) => {
+    if (forceRefresh) {
+      setIsRefreshing(true);
+    } else {
+      setIsLoading(true);
+    }
+    setErrorMessage(null);
+
+    try {
+      const url = `/api/matches?day=${offset}${forceRefresh ? '&refresh=1' : ''}`;
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`Errore HTTP ${res.status}`);
+      }
+      const data: MatchesResponse = await res.json();
+      inFlightHydrationRef.current.clear();
+
+      if (localStorage.getItem(SELECTED_LEAGUES_STORAGE_KEY) === null) {
+        setSelectedLeagueKeys((prev) => {
+          const next = new Set(prev);
+          for (const m of data.matches) {
+            if (m.isPinnedLeague || m.leaguePriority === 1) {
+              next.add(m.leagueKey);
+            }
+          }
+          return next;
+        });
+      }
+
+      setMatches(data.matches);
+      setDateKey(data.dateKey);
+      setDateLabel(data.dateLabel);
+      setFetchedAt(data.fetchedAt);
+    } catch (err) {
+      console.error('Failed to fetch matches:', err);
+      setErrorMessage(
+        'Impossibile connettersi al feed delle partite in questo istante. Riprova tra pochi secondi.'
+      );
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMatches(dayOffset, false);
+  }, [dayOffset, loadMatches]);
+
+  const handleSelectTab = (tab: ViewTab) => {
+    setActiveTab(tab);
+    setVisibleLimit(100);
+    if (tab === 'today' && dayOffset !== 0) {
+      setDayOffset(0);
+    } else if (tab === 'tomorrow' && dayOffset !== 1) {
+      setDayOffset(1);
+    } else if (tab === 'yesterday' && dayOffset !== -1) {
+      setDayOffset(-1);
+    }
+  };
+
+  const handleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      const defaultDesc =
+        field === 'homeOverallPPG' ||
+        field === 'awayOverallPPG' ||
+        field === 'overallDiff' ||
+        field === 'homeSplitPPG' ||
+        field === 'awaySplitPPG' ||
+        field === 'splitDiff' ||
+        field === 'ahShift';
+      setSortDirection(defaultDesc ? 'desc' : 'asc');
+    }
+  };
+
+  const handleResetFilters = () => {
+    setSearchQuery('');
+    setOnlyAhShift(false);
+    setOnlyValueMatches(false);
+    setMinDiff(0);
+    setOddsFilter('all');
+    setStatusFilter('all');
+    if (activeTab === 'favorites') {
+      setActiveTab(
+        dayOffset === 1 ? 'tomorrow' : dayOffset === -1 ? 'yesterday' : 'today'
+      );
+    }
+  };
+
+  useEffect(() => {
+    setVisibleLimit(100);
+  }, [
+    searchQuery,
+    onlyAhShift,
+    onlyValueMatches,
+    minDiff,
+    oddsFilter,
+    statusFilter,
+    selectedLeagueKeys,
+    onlyCheckedLeagues,
+    activeTab,
+  ]);
+
+  // Matches scoped to the user's saved checked leagues
+  const matchesInLeagueScope = useMemo(() => {
+    if (!onlyCheckedLeagues || activeTab === 'favorites') {
+      return matches;
+    }
+    return matches.filter((m) => selectedLeagueKeys.has(m.leagueKey));
+  }, [matches, onlyCheckedLeagues, activeTab, selectedLeagueKeys]);
+
+  // Count how many search hits exist outside checked leagues
+  const hiddenSearchMatchesCount = useMemo(() => {
+    if (!searchQuery.trim() || !onlyCheckedLeagues) return 0;
+    let count = 0;
+    for (const m of matches) {
+      if (!selectedLeagueKeys.has(m.leagueKey) && matchesSearchQuery(m, searchQuery)) {
+        count++;
+      }
+    }
+    return count;
+  }, [matches, searchQuery, onlyCheckedLeagues, selectedLeagueKeys]);
+
+  // Summary KPIs scoped to the user's selected leagues
+  const statsSummary = useMemo(() => {
+    let strongDiffCount = 0;
+    let ahShiftCount = 0;
+    let valueCount = 0;
+    let favInDayCount = 0;
+    const activeLeagueSet = new Set<string>();
+
+    for (const m of matches) {
+      if (favorites.has(m.id)) favInDayCount++;
+    }
+
+    for (const m of matchesInLeagueScope) {
+      activeLeagueSet.add(m.leagueKey);
+      const { ppgDiff } = getMatchPPGs(m, ppgMode);
+      if (ppgDiff !== null && Math.abs(ppgDiff) >= 1.0) strongDiffCount++;
+      if (m.asianOdds?.lineShifted) ahShiftCount++;
+      if (isValueMatch(m, ppgMode).isValue) valueCount++;
+    }
+
+    return {
+      strongDiffCount,
+      ahShiftCount,
+      valueCount,
+      favInDayCount,
+      activeLeaguesToday: activeLeagueSet.size,
+    };
+  }, [matches, matchesInLeagueScope, ppgMode, favorites]);
+
+  // Apply Search Bar + Analytical Filters + Sort
+  const filteredAndSortedMatches = useMemo(() => {
+    const filtered = matchesInLeagueScope.filter((m) => {
+      if (!matchesSearchQuery(m, searchQuery)) return false;
+
+      if (activeTab === 'favorites' && !favorites.has(m.id)) return false;
+
+      if (onlyAhShift && !m.asianOdds?.lineShifted) return false;
+      if (onlyValueMatches && !isValueMatch(m, ppgMode).isValue) return false;
+
+      if (statusFilter !== 'all' && m.status !== statusFilter) return false;
+
+      if (minDiff > 0) {
+        const { ppgDiff } = getMatchPPGs(m, ppgMode);
+        if (ppgDiff === null || Math.abs(ppgDiff) < minDiff) return false;
+      }
+
+      if (oddsFilter !== 'all') {
+        const minOdd = getMin1X2Odd(m);
+        if (minOdd === null) return false;
+        if (oddsFilter === 'fav' && (minOdd < 1.35 || minOdd > 1.85)) return false;
+        if (oddsFilter === 'balanced' && (minOdd <= 1.85 || minOdd > 2.5)) return false;
+        if (oddsFilter === 'underdog' && minOdd <= 2.5) return false;
+      }
+
+      return true;
+    });
+
+    const dir = sortDirection === 'asc' ? 1 : -1;
+
+    filtered.sort((a, b) => {
+      if (groupByLeague && sortField === 'league') {
+        if (a.leaguePriority !== b.leaguePriority) {
+          return (a.leaguePriority - b.leaguePriority) * dir;
+        }
+        const cCmp = a.country.localeCompare(b.country, 'it');
+        if (cCmp !== 0) return cCmp * dir;
+        const lCmp = a.leagueName.localeCompare(b.leagueName, 'it');
+        if (lCmp !== 0) return lCmp * dir;
+        return a.kickoffTimestamp - b.kickoffTimestamp;
+      }
+
+      const ppgA = getAllMatchPPGs(a);
+      const ppgB = getAllMatchPPGs(b);
+
+      const compareNullable = (
+        valA: number | null | undefined,
+        valB: number | null | undefined
+      ) => {
+        const validA = typeof valA === 'number' && !Number.isNaN(valA);
+        const validB = typeof valB === 'number' && !Number.isNaN(valB);
+        if (!validA && !validB) return a.kickoffTimestamp - b.kickoffTimestamp;
+        if (!validA) return 1;
+        if (!validB) return -1;
+        if (valA === valB) return a.kickoffTimestamp - b.kickoffTimestamp;
+        return (valA - valB) * dir;
+      };
+
+      switch (sortField) {
+        case 'kickoff':
+          return (
+            (a.kickoffTimestamp - b.kickoffTimestamp) * dir ||
+            a.leaguePriority - b.leaguePriority
+          );
+        case 'homeOverallPPG':
+          return compareNullable(ppgA.homeOverallPPG, ppgB.homeOverallPPG);
+        case 'awayOverallPPG':
+          return compareNullable(ppgA.awayOverallPPG, ppgB.awayOverallPPG);
+        case 'overallDiff':
+          return compareNullable(
+            ppgA.overallDiff !== null ? Math.abs(ppgA.overallDiff) : null,
+            ppgB.overallDiff !== null ? Math.abs(ppgB.overallDiff) : null
+          );
+        case 'homeSplitPPG':
+          return compareNullable(ppgA.homeSplitPPG, ppgB.homeSplitPPG);
+        case 'awaySplitPPG':
+          return compareNullable(ppgA.awaySplitPPG, ppgB.awaySplitPPG);
+        case 'splitDiff':
+          return compareNullable(
+            ppgA.splitDiff !== null ? Math.abs(ppgA.splitDiff) : null,
+            ppgB.splitDiff !== null ? Math.abs(ppgB.splitDiff) : null
+          );
+        case 'odd1':
+          return compareNullable(a.odds?.odd1, b.odds?.odd1);
+        case 'oddX':
+          return compareNullable(a.odds?.oddX, b.odds?.oddX);
+        case 'odd2':
+          return compareNullable(a.odds?.odd2, b.odds?.odd2);
+        case 'ahShift':
+          return compareNullable(
+            a.asianOdds ? Math.abs(a.asianOdds.lineDelta) : null,
+            b.asianOdds ? Math.abs(b.asianOdds.lineDelta) : null
+          );
+        case 'league':
+        default: {
+          if (a.leaguePriority !== b.leaguePriority) {
+            return (a.leaguePriority - b.leaguePriority) * dir;
+          }
+          const cCmp = a.country.localeCompare(b.country, 'it');
+          if (cCmp !== 0) return cCmp * dir;
+          const lCmp = a.leagueName.localeCompare(b.leagueName, 'it');
+          if (lCmp !== 0) return lCmp * dir;
+          return a.kickoffTimestamp - b.kickoffTimestamp;
+        }
+      }
+    });
+
+    return filtered;
+  }, [
+    matchesInLeagueScope,
+    searchQuery,
+    activeTab,
+    favorites,
+    ppgMode,
+    onlyAhShift,
+    onlyValueMatches,
+    statusFilter,
+    minDiff,
+    oddsFilter,
+    sortField,
+    sortDirection,
+    groupByLeague,
+  ]);
+
+  // Priority hydration for visible matches in the user's checked leagues
+  useEffect(() => {
+    if (activeTab === 'archive') return;
+
+    const visibleSlice = filteredAndSortedMatches.slice(0, visibleLimit);
+    const neededIds: string[] = [];
+
+    if (selectedMatchId) {
+      const sel = matches.find((m) => m.id === selectedMatchId);
+      if (sel && !sel.hydrated && !inFlightHydrationRef.current.has(sel.id)) {
+        neededIds.push(sel.id);
+      }
+    }
+
+    for (const m of visibleSlice) {
+      if (neededIds.length >= 24) break;
+      if (!m.hydrated && !inFlightHydrationRef.current.has(m.id)) {
+        neededIds.push(m.id);
+      }
+    }
+
+    if (neededIds.length === 0) return;
+
+    const timer = setTimeout(async () => {
+      for (const id of neededIds) {
+        inFlightHydrationRef.current.add(id);
+      }
+
+      try {
+        const res = await fetch('/api/matches/hydrate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ matchIds: neededIds, dayOffset }),
+        });
+        if (!res.ok) return;
+        const data: { matches?: MatchItem[] } = await res.json();
+        if (!data.matches || data.matches.length === 0) return;
+
+        const updatedMap = new Map(data.matches.map((m) => [m.id, m]));
+        setMatches((prev) => prev.map((item) => updatedMap.get(item.id) ?? item));
+      } catch {
+        for (const id of neededIds) {
+          inFlightHydrationRef.current.delete(id);
+        }
+      }
+    }, 150);
+
+    return () => clearTimeout(timer);
+  }, [
+    activeTab,
+    filteredAndSortedMatches,
+    visibleLimit,
+    selectedMatchId,
+    matches,
+    dayOffset,
+  ]);
+
+  // End-of-Day Cloud Archive Handler
+  const handleArchiveCurrentDay = useCallback(async () => {
+    const targetMatches =
+      activeTab === 'archive' ? matchesInLeagueScope : filteredAndSortedMatches;
+    if (!dateKey || targetMatches.length === 0) return;
+
+    setArchiveBanner(null);
+    setIsArchivingDay(true);
+
+    try {
+      let currentUser = authUser;
+      if (!currentUser) {
+        setArchiveProgressText('Accesso Google in corso...');
+        currentUser = await signInWithGoogle();
+      }
+
+      const result = await saveDailyArchiveToCloud({
+        userUid: currentUser.uid,
+        dateKey,
+        dateLabel: dateLabel || dateKey,
+        dayOffset,
+        matchesToSave: targetMatches,
+        onProgress: setArchiveProgressText,
+      });
+
+      setSelectedArchiveDateKey(dateKey);
+      setArchiveBanner({
+        type: 'success',
+        message: `Giornata ${dateKey} archiviata (${result.savedCount} partite salvate${
+          result.lockedFinishedSkipped > 0
+            ? `, ${result.lockedFinishedSkipped} finali già bloccati`
+            : ''
+        }).`,
+        savedDateKey: dateKey,
+      });
+    } catch (error) {
+      console.error('Archive error:', error);
+      const msg =
+        error instanceof Error && error.message.includes('Quota exceeded')
+          ? 'Quota giornaliera Firestore raggiunta. Riprova domani oppure usa il pulsante CSV.'
+          : error instanceof Error && error.message.includes('popup-closed-by-user')
+            ? 'Accesso Google annullato. Puoi comunque scaricare subito il file CSV.'
+            : 'Impossibile completare il salvataggio Cloud in questo momento.';
+      setArchiveBanner({ type: 'error', message: msg });
+    } finally {
+      setIsArchivingDay(false);
+      setArchiveProgressText(null);
+    }
+  }, [
+    activeTab,
+    matchesInLeagueScope,
+    filteredAndSortedMatches,
+    dateKey,
+    dateLabel,
+    dayOffset,
+    authUser,
+  ]);
+
+  const handleQuickExportCsv = useCallback(async () => {
+    if (filteredAndSortedMatches.length === 0) return;
+    const hydrated = await hydrateMatchesBeforeArchive(
+      filteredAndSortedMatches.slice(0, 300),
+      dayOffset
+    );
+    const records = hydrated.map((m) =>
+      matchItemToArchivedRecord('local_export', dateKey || 'oggi', m)
+    );
+    exportArchivedRecordsToCSV(dateKey || 'oggi', records);
+  }, [filteredAndSortedMatches, dayOffset, dateKey]);
+
+  const handleSyncDayResults = useCallback(
+    async (archive: DailyArchiveRecord, existingMatches: ArchivedMatchRecord[]) => {
+      if (!authUser) return;
+      setIsSyncingResults(true);
+      setArchiveProgressText('Sincronizzazione risultati finali...');
+      try {
+        const res = await syncArchivedDayResults({
+          userUid: authUser.uid,
+          archive,
+          existingMatches,
+          onProgress: setArchiveProgressText,
+        });
+        setArchiveBanner({
+          type: 'success',
+          message: `Sincronizzazione completata: ${res.newlyFinishedCount} nuovi risultati finali consolidati su ${res.updatedCount} partite verificate.`,
+        });
+      } catch (error) {
+        console.error('Sync results error:', error);
+        setArchiveBanner({
+          type: 'error',
+          message: 'Errore durante la sincronizzazione dei risultati finali.',
+        });
+      } finally {
+        setIsSyncingResults(false);
+        setArchiveProgressText(null);
+      }
+    },
+    [authUser]
+  );
+
+  const selectedMatch = useMemo(
+    () => matches.find((m) => m.id === selectedMatchId) ?? null,
+    [matches, selectedMatchId]
+  );
+
+  const hasActiveFilters =
+    searchQuery.trim() !== '' ||
+    onlyAhShift ||
+    onlyValueMatches ||
+    minDiff > 0 ||
+    oddsFilter !== 'all' ||
+    statusFilter !== 'all' ||
+    activeTab === 'favorites';
+
+  const formattedUpdatedTime = useMemo(() => {
+    if (!fetchedAt) return '';
+    try {
+      return new Intl.DateTimeFormat('it-IT', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date(fetchedAt));
+    } catch {
+      return '';
+    }
+  }, [fetchedAt]);
+
+  return (
+    <div id="top" className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+      <TopBar
+        activeTab={activeTab}
+        onSelectTab={handleSelectTab}
+        favoritesCount={statsSummary.favInDayCount}
+        archivesCount={archives.length}
+        isRefreshing={isRefreshing}
+        onRefresh={() => void loadMatches(dayOffset, true)}
+      />
+
+      {activeTab === 'archive' ? (
+        <ArchiveView
+          user={authUser}
+          authReady={authReady}
+          archives={archives}
+          selectedDateKey={selectedArchiveDateKey}
+          onSelectDateKey={setSelectedArchiveDateKey}
+          onSignIn={async () => {
+            await signInWithGoogle();
+          }}
+          onSignOut={async () => {
+            await signOutGoogle();
+          }}
+          currentDayKey={dateKey}
+          currentDayLabel={dateLabel}
+          currentDayMatchesCount={matchesInLeagueScope.length}
+          currentDayMatches={matchesInLeagueScope}
+          isArchivingCurrentDay={isArchivingDay}
+          archiveProgressText={archiveProgressText}
+          onArchiveCurrentDay={handleArchiveCurrentDay}
+          onSyncDayResults={handleSyncDayResults}
+          isSyncingResults={isSyncingResults}
+          onSaveNotes={async (dKey, notes) => {
+            if (!authUser) return;
+            await updateArchiveNotes(authUser.uid, dKey, notes);
+          }}
+          onDeleteArchive={async (dKey) => {
+            if (!authUser) return;
+            await deleteArchivedDay(authUser.uid, dKey);
+          }}
+        />
+      ) : (
+        <div className="flex-1 flex max-w-[1640px] w-full mx-auto">
+          <LeagueSidebar
+            allDayMatches={matches}
+            selectedLeagueKeys={selectedLeagueKeys}
+            onToggleLeagueKey={handleToggleLeagueKey}
+            onToggleMultipleLeagueKeys={handleToggleMultipleLeagueKeys}
+            onApplyPresetTop={handleApplyPresetTop}
+            onSelectAllToday={handleSelectAllToday}
+            onClearAllLeagues={handleClearAllLeagues}
+            onlyCheckedLeagues={onlyCheckedLeagues}
+            onOnlyCheckedLeaguesChange={setOnlyCheckedLeagues}
+            mobileOpen={mobileSidebarOpen}
+            onCloseMobile={() => setMobileSidebarOpen(false)}
+          />
+
+          <main className="flex-1 min-w-0 px-3 sm:px-4 py-2.5 space-y-2">
+            {/* Compact Single-Line Context & KPI Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+              <div className="flex flex-wrap items-baseline gap-1.5 min-w-0">
+                <h1 className="font-display text-sm sm:text-base font-bold tracking-tight text-slate-900">
+                  {activeTab === 'favorites' ? 'Preferiti' : 'Partite del Giorno'}
+                </h1>
+                <span className="text-slate-300" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-slate-600 capitalize">
+                  {dateLabel || 'Caricamento...'}
+                </span>
+                {formattedUpdatedTime && (
+                  <>
+                    <span className="text-slate-300" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                      Agg. {formattedUpdatedTime}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-slate-500">
+                <span>
+                  <span className="font-sans">Match: </span>
+                  <strong className="text-slate-900">
+                    {isLoading ? '—' : `${matchesInLeagueScope.length}/${matches.length}`}
+                  </strong>
+                </span>
+                <span className="text-slate-300" aria-hidden="true">
+                  ·
+                </span>
+                <span>
+                  <span className="font-sans">Shift AH: </span>
+                  <strong className="text-emerald-700">
+                    {isLoading ? '—' : statsSummary.ahShiftCount}
+                  </strong>
+                </span>
+                <span className="text-slate-300" aria-hidden="true">
+                  ·
+                </span>
+                <span>
+                  <span className="font-sans">|Δ PPG|≥1: </span>
+                  <strong className="text-blue-700">
+                    {isLoading ? '—' : statsSummary.strongDiffCount}
+                  </strong>
+                </span>
+                <span className="text-slate-300" aria-hidden="true">
+                  ·
+                </span>
+                <span>
+                  <span className="font-sans">Leghe: </span>
+                  <strong className="text-slate-800">
+                    {statsSummary.activeLeaguesToday}
+                  </strong>
+                </span>
+              </div>
+            </div>
+
+            {/* Archive Feedback Banner */}
+            {archiveBanner && (
+              <div
+                className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 border rounded-md text-xs ${
+                  archiveBanner.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                }`}
+              >
+                <span>{archiveBanner.message}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {archiveBanner.savedDateKey && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedArchiveDateKey(archiveBanner.savedDateKey ?? null);
+                        setActiveTab('archive');
+                        setArchiveBanner(null);
+                      }}
+                      className="px-2.5 py-0.5 font-semibold bg-white border border-emerald-300 rounded hover:bg-emerald-100 cursor-pointer"
+                    >
+                      Apri Archivio →
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setArchiveBanner(null)}
+                    className="px-1.5 py-0.5 text-slate-500 hover:text-slate-800 cursor-pointer"
+                  >
+                    Chiudi
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Error Banner */}
+            {errorMessage && (
+              <div className="flex items-center justify-between gap-3 px-3 py-2 bg-rose-50 border border-rose-200 rounded-md text-xs text-rose-800">
+                <span>{errorMessage}</span>
+                <button
+                  type="button"
+                  onClick={() => void loadMatches(dayOffset, true)}
+                  className="px-2.5 py-1 font-semibold bg-white border border-rose-300 rounded hover:bg-rose-100 cursor-pointer shrink-0"
+                >
+                  Riprova
+                </button>
+              </div>
+            )}
+
+            {/* Compact Search + Collapsible "Filtri" Window + End-of-Day Archive */}
+            <MatchToolbar
+              searchQuery={searchQuery}
+              onSearchChange={setSearchQuery}
+              ppgMode={ppgMode}
+              onPPGModeChange={handlePPGModeChange}
+              onlyAhShift={onlyAhShift}
+              onOnlyAhShiftChange={setOnlyAhShift}
+              ahShiftCount={statsSummary.ahShiftCount}
+              onlyValueMatches={onlyValueMatches}
+              onOnlyValueMatchesChange={setOnlyValueMatches}
+              valueCount={statsSummary.valueCount}
+              minDiff={minDiff}
+              onMinDiffChange={setMinDiff}
+              oddsFilter={oddsFilter}
+              onOddsFilterChange={setOddsFilter}
+              statusFilter={statusFilter}
+              onStatusFilterChange={setStatusFilter}
+              groupByLeague={groupByLeague}
+              onGroupByLeagueChange={setGroupByLeague}
+              activeLeaguesCount={statsSummary.activeLeaguesToday}
+              hasActiveFilters={hasActiveFilters}
+              onResetFilters={handleResetFilters}
+              onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+              shownCount={filteredAndSortedMatches.length}
+              totalInActiveLeagues={matchesInLeagueScope.length}
+              onArchiveDay={() => void handleArchiveCurrentDay()}
+              isArchivingDay={isArchivingDay}
+              archiveProgressText={archiveProgressText}
+              onQuickExportCsv={() => void handleQuickExportCsv()}
+            />
+
+            {/* Main Compact Analytical Grid */}
+            <MatchesTable
+              matches={filteredAndSortedMatches}
+              isLoading={isLoading}
+              ppgMode={ppgMode}
+              groupByLeague={groupByLeague && sortField === 'league'}
+              sortField={sortField}
+              sortDirection={sortDirection}
+              onSort={handleSort}
+              favorites={favorites}
+              onToggleFavorite={handleToggleFavorite}
+              selectedMatchId={selectedMatchId}
+              onSelectMatch={(m) => setSelectedMatchId(m.id)}
+              onResetFilters={handleResetFilters}
+              noLeaguesSelected={
+                onlyCheckedLeagues &&
+                selectedLeagueKeys.size === 0 &&
+                activeTab !== 'favorites'
+              }
+              onRestoreTopLeagues={handleApplyPresetTop}
+              hiddenSearchMatchesCount={hiddenSearchMatchesCount}
+              onShowAllLeaguesForSearch={() => setOnlyCheckedLeagues(false)}
+              visibleLimit={visibleLimit}
+              onLoadMore={() => setVisibleLimit((prev) => prev + 100)}
+            />
+
+            {/* Quiet Footer */}
+            <footer className="pt-1 pb-4 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                QuotaPPG · PPG Overall e U5 Casa/Away da Flashscore · Asian Apertura/Chiusura ScoreTrend · Archivio Cloud.
+              </span>
+              <span>Clicca su una partita per aprire la scheda completa con classifica e quote.</span>
+            </footer>
+          </main>
+        </div>
+      )}
+
+      {/* Match Detail Slide-Over Drawer */}
+      <MatchDetailDrawer
+        match={selectedMatch}
+        initialPPGMode={ppgMode}
+        isFavorite={selectedMatch ? favorites.has(selectedMatch.id) : false}
+        onToggleFavorite={handleToggleFavorite}
+        onClose={() => setSelectedMatchId(null)}
+      />
+    </div>
+  );
+}

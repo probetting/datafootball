@@ -1,0 +1,339 @@
+{
+  "entities": {
+    "DailyArchive": {
+      "title": "DailyArchive",
+      "description": "Riepilogo giornaliero archiviato dall'utente a fine giornata con conteggi risultati e variazioni quote.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID Firebase dell'utente proprietario dell'archivio.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Data canonica della giornata in formato YYYY-MM-DD.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "dateLabel": {
+          "type": "string",
+          "description": "Etichetta leggibile della data in italiano.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "notes": {
+          "type": "string",
+          "description": "Note analitiche di fine giornata inserite dall'utente.",
+          "minLength": 0,
+          "maxLength": 1000
+        },
+        "totalMatches": {
+          "type": "integer",
+          "description": "Numero totale di partite salvate nella giornata."
+        },
+        "finishedCount": {
+          "type": "integer",
+          "description": "Numero di partite concluse con risultato finale consolidato."
+        },
+        "ahShiftedCount": {
+          "type": "integer",
+          "description": "Numero di partite salvate con variazione spread Asian apertura-chiusura."
+        },
+        "strongPpgCount": {
+          "type": "integer",
+          "description": "Numero di partite salvate con divario PPG assoluto >= 1.00."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server di creazione dell'archivio giornaliero."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server dell'ultimo aggiornamento dell'archivio."
+        }
+      },
+      "required": [
+        "ownerId",
+        "dateKey",
+        "dateLabel",
+        "notes",
+        "totalMatches",
+        "finishedCount",
+        "ahShiftedCount",
+        "strongPpgCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ArchivedMatch": {
+      "title": "ArchivedMatch",
+      "description": "Singola partita archiviata con risultato finale, PPG ultime 5 (generale e casa/trasferta), quote 1X2/O-U e quote Asian Handicap apertura/chiusura.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID Firebase dell'utente proprietario.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Data della giornata di riferimento YYYY-MM-DD.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "matchId": {
+          "type": "string",
+          "description": "ID univoco della partita.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kickoffTimestamp": {
+          "type": "integer",
+          "description": "Timestamp Unix di inizio partita in secondi."
+        },
+        "kickoffTime": {
+          "type": "string",
+          "description": "Orario di inizio in formato HH:mm.",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "country": {
+          "type": "string",
+          "description": "Nazione o area geografica del campionato.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "leagueKey": {
+          "type": "string",
+          "description": "Chiave normalizzata del campionato.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "leagueName": {
+          "type": "string",
+          "description": "Nome del campionato.",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "homeTeam": {
+          "type": "string",
+          "description": "Nome squadra di casa.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "awayTeam": {
+          "type": "string",
+          "description": "Nome squadra ospite.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "homeRank": {
+          "type": "integer",
+          "description": "Posizione numerica in classifica squadra casa (-1 se coppa o N/D)."
+        },
+        "awayRank": {
+          "type": "integer",
+          "description": "Posizione numerica in classifica squadra ospite (-1 se coppa o N/D)."
+        },
+        "status": {
+          "type": "string",
+          "description": "Stato della partita al momento del salvataggio o consolidamento.",
+          "enum": ["scheduled", "live", "finished", "postponed"],
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "homeScore": {
+          "type": "integer",
+          "description": "Gol finali squadra di casa (-1 se non disputata)."
+        },
+        "awayScore": {
+          "type": "integer",
+          "description": "Gol finali squadra ospite (-1 se non disputata)."
+        },
+        "finalResult": {
+          "type": "string",
+          "description": "Esito finale 1X2 consolidato ('1', 'X', '2' oppure '-' se non conclusa).",
+          "enum": ["-", "1", "X", "2"],
+          "minLength": 1,
+          "maxLength": 1
+        },
+        "homeOverallPPG": {
+          "type": "number",
+          "description": "PPG generale ultime 5 squadra di casa (-1 se non disponibile)."
+        },
+        "awayOverallPPG": {
+          "type": "number",
+          "description": "PPG generale ultime 5 squadra ospite (-1 se non disponibile)."
+        },
+        "homeSplitPPG": {
+          "type": "number",
+          "description": "PPG ultime 5 in casa della squadra ospitante (-1 se non disponibile)."
+        },
+        "awaySplitPPG": {
+          "type": "number",
+          "description": "PPG ultime 5 in trasferta della squadra ospite (-1 se non disponibile)."
+        },
+        "homeForm": {
+          "type": "string",
+          "description": "Sequenza forma ultime 5 casa (es. V-N-V-P-V).",
+          "minLength": 0,
+          "maxLength": 16
+        },
+        "awayForm": {
+          "type": "string",
+          "description": "Sequenza forma ultime 5 ospite.",
+          "minLength": 0,
+          "maxLength": 16
+        },
+        "odd1": {
+          "type": "number",
+          "description": "Quota 1 finale/pre-match (-1 se N/D)."
+        },
+        "oddX": {
+          "type": "number",
+          "description": "Quota X finale/pre-match (-1 se N/D)."
+        },
+        "odd2": {
+          "type": "number",
+          "description": "Quota 2 finale/pre-match (-1 se N/D)."
+        },
+        "over25": {
+          "type": "number",
+          "description": "Quota Over 2.5 (-1 se N/D)."
+        },
+        "under25": {
+          "type": "number",
+          "description": "Quota Under 2.5 (-1 se N/D)."
+        },
+        "bttsYes": {
+          "type": "number",
+          "description": "Quota Goal / BTTS Sì (-1 se N/D)."
+        },
+        "bttsNo": {
+          "type": "number",
+          "description": "Quota No Goal / BTTS No (-1 se N/D)."
+        },
+        "hasAsian": {
+          "type": "boolean",
+          "description": "Indica se sono presenti quote Asian Handicap apertura/chiusura."
+        },
+        "ahBookmaker": {
+          "type": "string",
+          "description": "Bookmaker di riferimento per le quote Asian Handicap.",
+          "minLength": 0,
+          "maxLength": 60
+        },
+        "ahOpenLine": {
+          "type": "number",
+          "description": "Linea Asian Handicap casa in apertura."
+        },
+        "ahOpenHome": {
+          "type": "number",
+          "description": "Quota Asian Handicap casa in apertura (-1 se N/D)."
+        },
+        "ahOpenAway": {
+          "type": "number",
+          "description": "Quota Asian Handicap ospite in apertura (-1 se N/D)."
+        },
+        "ahCloseLine": {
+          "type": "number",
+          "description": "Linea Asian Handicap casa in chiusura."
+        },
+        "ahCloseHome": {
+          "type": "number",
+          "description": "Quota Asian Handicap casa in chiusura (-1 se N/D)."
+        },
+        "ahCloseAway": {
+          "type": "number",
+          "description": "Quota Asian Handicap ospite in chiusura (-1 se N/D)."
+        },
+        "ahLineDelta": {
+          "type": "number",
+          "description": "Variazione linea Asian tra chiusura e apertura."
+        },
+        "ahLineShifted": {
+          "type": "boolean",
+          "description": "True se lo spread Asian è cambiato tra apertura e chiusura."
+        },
+        "userNote": {
+          "type": "string",
+          "description": "Nota personale sulla singola partita.",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server di primo salvataggio."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server di ultimo aggiornamento."
+        }
+      },
+      "required": [
+        "ownerId",
+        "dateKey",
+        "matchId",
+        "kickoffTimestamp",
+        "kickoffTime",
+        "country",
+        "leagueKey",
+        "leagueName",
+        "homeTeam",
+        "awayTeam",
+        "status",
+        "homeScore",
+        "awayScore",
+        "finalResult",
+        "homeOverallPPG",
+        "awayOverallPPG",
+        "homeSplitPPG",
+        "awaySplitPPG",
+        "homeForm",
+        "awayForm",
+        "odd1",
+        "oddX",
+        "odd2",
+        "over25",
+        "under25",
+        "bttsYes",
+        "bttsNo",
+        "hasAsian",
+        "ahBookmaker",
+        "ahOpenLine",
+        "ahOpenHome",
+        "ahOpenAway",
+        "ahCloseLine",
+        "ahCloseHome",
+        "ahCloseAway",
+        "ahLineDelta",
+        "ahLineShifted",
+        "userNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/archives/{dateKey}": {
+      "schema": "DailyArchive",
+      "description": "Archivi giornalieri salvati privatamente dall'utente autenticato."
+    },
+    "/users/{userId}/archives/{dateKey}/matches/{matchId}": {
+      "schema": "ArchivedMatch",
+      "description": "Partite archiviate per una specifica giornata con risultati finali, PPG e quote."
+    }
+  }
+}
