@@ -39,17 +39,17 @@ function PastMatchesList({
     <section className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-2">
         <div>
-          <h4 className="font-display text-xs font-semibold text-slate-900">
+          <h4 className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
             {title}
           </h4>
-          <p className="text-[11px] text-slate-500">{subtitle}</p>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">{subtitle}</p>
         </div>
         {summary && summary.ppg !== null && (
           <div className="text-right font-mono tabular-nums">
-            <span className="text-xs font-bold text-slate-900">
+            <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
               {formatPPG(summary.ppg)} PPG
             </span>
-            <span className="text-[11px] text-slate-500 ml-1.5">
+            <span className="text-[11px] text-slate-500 dark:text-slate-400 ml-1.5">
               ({summary.points} pt · {summary.goalsFor}GF/{summary.goalsAgainst}GS)
             </span>
           </div>
@@ -57,42 +57,46 @@ function PastMatchesList({
       </div>
 
       {!hydrated ? (
-        <div className="py-5 text-center text-xs text-slate-400 border border-slate-200 rounded-lg">
+        <div className="py-5 text-center text-xs text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-800 rounded-lg">
           Recupero storico ultime 5 partite da Flashscore...
         </div>
       ) : !summary || summary.recentMatches.length === 0 ? (
-        <div className="py-4 text-center text-xs text-slate-400 border border-slate-200 rounded-lg">
+        <div className="py-4 text-center text-xs text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-800 rounded-lg">
           Storico recente non disponibile per questa selezione.
         </div>
       ) : (
-        <div className="border border-slate-200 rounded-lg overflow-hidden">
+        <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-white dark:bg-slate-900">
           <table className="w-full text-left border-collapse text-xs">
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
               {summary.recentMatches.map((rec: PastMatchRecord) => (
-                <tr key={rec.id} className="hover:bg-slate-50">
-                  <td className="py-1.5 pl-3 pr-2 font-mono tabular-nums text-[11px] text-slate-400 w-16 whitespace-nowrap">
+                <tr key={rec.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                  <td className="py-1.5 pl-3 pr-2 font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500 w-16 whitespace-nowrap">
                     {rec.dateFormatted}
                   </td>
                   <td className="py-1.5 px-2 min-w-0">
-                    <div className="text-slate-800 truncate">
+                    <div className="text-slate-700 dark:text-slate-300 truncate">
                       <span
                         className={
-                          rec.venue === 'home' ? 'font-semibold text-slate-900' : ''
+                          rec.venue === 'home'
+                            ? 'font-semibold text-slate-900 dark:text-slate-100'
+                            : ''
                         }
                       >
                         {rec.homeTeam}
                       </span>
-                      <span className="text-slate-400 mx-1">–</span>
+                      <span className="text-slate-400 dark:text-slate-500 mx-1">–</span>
                       <span
                         className={
-                          rec.venue === 'away' ? 'font-semibold text-slate-900' : ''
+                          rec.venue === 'away'
+                            ? 'font-semibold text-slate-900 dark:text-slate-100'
+                            : ''
                         }
                       >
                         {rec.awayTeam}
                       </span>
                     </div>
                     {rec.competition && (
-                      <div className="text-[10px] text-slate-400 truncate">
+                      <div className="text-[10px] text-slate-400 dark:text-slate-500 truncate">
                         {rec.competition} ·{' '}
                         {rec.venue === 'home'
                           ? 'Casa'
@@ -102,7 +106,7 @@ function PastMatchesList({
                       </div>
                     )}
                   </td>
-                  <td className="py-1.5 pl-2 pr-3 text-right font-mono tabular-nums font-semibold text-slate-900 w-16 whitespace-nowrap">
+                  <td className="py-1.5 pl-2 pr-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 w-16 whitespace-nowrap">
                     {rec.score}
                   </td>
                 </tr>
@@ -166,22 +170,22 @@ export function MatchDetailDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-0 sm:items-stretch sm:justify-end"
       role="dialog"
       aria-modal="true"
       aria-labelledby="drawer-match-title"
     >
       <div
-        className="fixed inset-0 bg-slate-900/35 transition-opacity"
+        className="fixed inset-0 bg-slate-900/55 dark:bg-black/70 sm:bg-slate-900/40 sm:dark:bg-black/65 transition-opacity"
         onClick={onClose}
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full max-w-xl h-full bg-white border-l border-slate-200 shadow-xl flex flex-col overflow-hidden">
+      <div className="relative z-10 w-full max-w-[calc(100vw-1.5rem)] max-h-[88dvh] sm:max-w-xl sm:h-full sm:max-h-none bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 sm:border-y-0 sm:border-r-0 sm:border-l sm:dark:border-slate-800 rounded-xl sm:rounded-none shadow-2xl sm:shadow-xl flex flex-col overflow-hidden transition-colors">
         {/* Drawer Header */}
-        <div className="flex items-start justify-between gap-3 px-4 py-3.5 border-b border-slate-200 bg-slate-50">
+        <div className="flex items-start justify-between gap-3 px-4 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-0.5">
+            <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 mb-0.5">
               <span>{match.country}</span>
               <span aria-hidden="true">·</span>
               <span>{match.leagueName}</span>
@@ -190,22 +194,22 @@ export function MatchDetailDrawer({
             </div>
             <h3
               id="drawer-match-title"
-              className="font-display text-base sm:text-lg font-bold text-slate-900 leading-snug"
+              className="font-display text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 leading-snug"
             >
               <span>{match.homeTeam}</span>
               {match.homeRank !== null && (
                 <span
-                  className="ml-1.5 font-mono tabular-nums text-sm font-bold text-blue-700"
+                  className="ml-1.5 font-mono tabular-nums text-sm font-bold text-blue-700 dark:text-blue-400"
                   title="Posizione in classifica"
                 >
                   {match.homeRank}
                 </span>
               )}
-              <span className="text-slate-400 font-normal mx-2">vs</span>
+              <span className="text-slate-400 dark:text-slate-500 font-normal mx-2">vs</span>
               <span>{match.awayTeam}</span>
               {match.awayRank !== null && (
                 <span
-                  className="ml-1.5 font-mono tabular-nums text-sm font-bold text-blue-700"
+                  className="ml-1.5 font-mono tabular-nums text-sm font-bold text-blue-700 dark:text-blue-400"
                   title="Posizione in classifica"
                 >
                   {match.awayRank}
@@ -213,7 +217,7 @@ export function MatchDetailDrawer({
               )}
             </h3>
             {(match.homeScore !== null || match.awayScore !== null) && (
-              <p className="mt-0.5 font-mono tabular-nums text-xs font-bold text-slate-800">
+              <p className="mt-0.5 font-mono tabular-nums text-xs font-bold text-slate-800 dark:text-slate-200">
                 Punteggio: {match.homeScore ?? 0} – {match.awayScore ?? 0}{' '}
                 {match.statusDetail ? `(${match.statusDetail})` : ''}
               </p>
@@ -226,8 +230,8 @@ export function MatchDetailDrawer({
               onClick={() => onToggleFavorite(match.id)}
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
                 isFavorite
-                  ? 'border-amber-300 bg-amber-50 text-amber-800'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                  ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
               <Star
@@ -241,7 +245,7 @@ export function MatchDetailDrawer({
               type="button"
               onClick={onClose}
               aria-label="Chiudi pannello dettagli"
-              className="p-1.5 text-slate-500 hover:text-slate-900 bg-white border border-slate-200 rounded-lg cursor-pointer"
+              className="p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -251,42 +255,48 @@ export function MatchDetailDrawer({
         {/* Drawer Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-4 space-y-5">
           {/* Standings Rank (Pure Numbers) + All PPGs (Overall & U5 Casa / U5 Away) */}
-          <div className="border border-slate-200 rounded-lg overflow-hidden divide-y divide-slate-200 bg-white">
-            <div className="grid grid-cols-4 divide-x divide-slate-200 text-center">
+          <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-slate-900">
+            <div className="grid grid-cols-4 divide-x divide-slate-200 dark:divide-slate-800 text-center">
               <div className="p-2.5">
-                <div className="text-[11px] text-slate-500 mb-0.5">Pos. Casa</div>
-                <div className="font-mono tabular-nums text-base font-bold text-slate-900">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">
+                  Pos. Casa
+                </div>
+                <div className="font-mono tabular-nums text-base font-bold text-slate-900 dark:text-slate-100">
                   {match.homeRank !== null ? match.homeRank : '—'}
                 </div>
               </div>
               <div className="p-2.5">
-                <div className="text-[11px] text-slate-500 mb-0.5">Pos. Ospite</div>
-                <div className="font-mono tabular-nums text-base font-bold text-slate-900">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">
+                  Pos. Ospite
+                </div>
+                <div className="font-mono tabular-nums text-base font-bold text-slate-900 dark:text-slate-100">
                   {match.awayRank !== null ? match.awayRank : '—'}
                 </div>
               </div>
               <div className="p-2.5">
-                <div className="text-[11px] text-slate-500 mb-0.5">Δ Gen / Δ C-A</div>
-                <div className="font-mono tabular-nums text-sm font-bold text-slate-900">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">
+                  Δ Gen / Δ C-A
+                </div>
+                <div className="font-mono tabular-nums text-sm font-bold text-slate-900 dark:text-slate-100">
                   <span
                     className={
                       allPPGs.overallDiff !== null && allPPGs.overallDiff > 0
-                        ? 'text-emerald-700'
+                        ? 'text-emerald-700 dark:text-emerald-400'
                         : allPPGs.overallDiff !== null && allPPGs.overallDiff < 0
-                          ? 'text-blue-700'
-                          : 'text-slate-700'
+                          ? 'text-blue-700 dark:text-blue-400'
+                          : 'text-slate-700 dark:text-slate-300'
                     }
                   >
                     {formatSignedDiff(allPPGs.overallDiff)}
                   </span>
-                  <span className="text-slate-300 mx-1">/</span>
+                  <span className="text-slate-300 dark:text-slate-600 mx-1">/</span>
                   <span
                     className={
                       allPPGs.splitDiff !== null && allPPGs.splitDiff > 0
-                        ? 'text-emerald-700'
+                        ? 'text-emerald-700 dark:text-emerald-400'
                         : allPPGs.splitDiff !== null && allPPGs.splitDiff < 0
-                          ? 'text-blue-700'
-                          : 'text-slate-700'
+                          ? 'text-blue-700 dark:text-blue-400'
+                          : 'text-slate-700 dark:text-slate-300'
                     }
                   >
                     {formatSignedDiff(allPPGs.splitDiff)}
@@ -294,35 +304,45 @@ export function MatchDetailDrawer({
                 </div>
               </div>
               <div className="p-2.5">
-                <div className="text-[11px] text-slate-500 mb-0.5">Gol/Gara (5G)</div>
-                <div className="font-mono tabular-nums text-base font-bold text-slate-900">
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">
+                  Gol/Gara (5G)
+                </div>
+                <div className="font-mono tabular-nums text-base font-bold text-slate-900 dark:text-slate-100">
                   {combinedAvgGoals !== null ? combinedAvgGoals.toFixed(2) : '—'}
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-4 divide-x divide-slate-200 text-center bg-slate-50/60">
+            <div className="grid grid-cols-4 divide-x divide-slate-200 dark:divide-slate-800 text-center bg-slate-50/60 dark:bg-slate-950/60">
               <div className="p-2">
-                <div className="text-[10px] text-slate-500">PPG Casa Gen</div>
-                <div className="font-mono tabular-nums text-xs font-bold text-slate-900 mt-0.5">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  PPG Casa Gen
+                </div>
+                <div className="font-mono tabular-nums text-xs font-bold text-slate-900 dark:text-slate-100 mt-0.5">
                   {formatPPG(allPPGs.homeOverallPPG)}
                 </div>
               </div>
               <div className="p-2">
-                <div className="text-[10px] text-slate-500">PPG Ospite Gen</div>
-                <div className="font-mono tabular-nums text-xs font-bold text-slate-900 mt-0.5">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  PPG Ospite Gen
+                </div>
+                <div className="font-mono tabular-nums text-xs font-bold text-slate-900 dark:text-slate-100 mt-0.5">
                   {formatPPG(allPPGs.awayOverallPPG)}
                 </div>
               </div>
               <div className="p-2">
-                <div className="text-[10px] text-slate-500">U5 Casa (Casa)</div>
-                <div className="font-mono tabular-nums text-xs font-bold text-slate-900 mt-0.5">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  U5 Casa (Casa)
+                </div>
+                <div className="font-mono tabular-nums text-xs font-bold text-slate-900 dark:text-slate-100 mt-0.5">
                   {formatPPG(allPPGs.homeSplitPPG)}
                 </div>
               </div>
               <div className="p-2">
-                <div className="text-[10px] text-slate-500">U5 Away (Osp.)</div>
-                <div className="font-mono tabular-nums text-xs font-bold text-slate-900 mt-0.5">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  U5 Away (Osp.)
+                </div>
+                <div className="font-mono tabular-nums text-xs font-bold text-slate-900 dark:text-slate-100 mt-0.5">
                   {formatPPG(allPPGs.awaySplitPPG)}
                 </div>
               </div>
@@ -332,25 +352,27 @@ export function MatchDetailDrawer({
           {/* Asian Handicap Apertura & Chiusura Section */}
           <section className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <h4 className="font-display text-sm font-semibold text-slate-900">
+              <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Asian Handicap — Apertura vs Chiusura
               </h4>
               {ah?.bookmaker && (
-                <span className="text-xs text-slate-500">{ah.bookmaker}</span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {ah.bookmaker}
+                </span>
               )}
             </div>
 
             {ah ? (
-              <div className="border border-slate-200 rounded-lg overflow-hidden divide-y divide-slate-200">
-                <div className="grid grid-cols-2 divide-x divide-slate-200 text-center bg-white">
+              <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden divide-y divide-slate-200 dark:divide-slate-800">
+                <div className="grid grid-cols-2 divide-x divide-slate-200 dark:divide-slate-800 text-center bg-white dark:bg-slate-900">
                   <div className="p-2.5">
-                    <div className="text-[11px] text-slate-500 mb-0.5">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">
                       Apertura (Linea Casa)
                     </div>
-                    <div className="font-mono tabular-nums text-base font-bold text-slate-800">
+                    <div className="font-mono tabular-nums text-base font-bold text-slate-800 dark:text-slate-200">
                       {formatAsianLine(ah.openLine)}
                     </div>
-                    <div className="font-mono tabular-nums text-xs text-slate-500 mt-0.5">
+                    <div className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                       Casa {formatOdd(ah.openHome)} · Ospite {formatOdd(ah.openAway)}
                     </div>
                   </div>
@@ -358,85 +380,97 @@ export function MatchDetailDrawer({
                   <div
                     className={`p-2.5 ${
                       ahShift.direction === 'inverted'
-                        ? 'bg-amber-50/70'
+                        ? 'bg-amber-50/70 dark:bg-amber-950/50'
                         : ahShift.direction === 'home'
-                          ? 'bg-emerald-50/70'
+                          ? 'bg-emerald-50/70 dark:bg-emerald-950/50'
                           : ahShift.direction === 'away'
-                            ? 'bg-blue-50/70'
+                            ? 'bg-blue-50/70 dark:bg-blue-950/50'
                             : ''
                     }`}
                   >
-                    <div className="text-[11px] text-slate-500 mb-0.5">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">
                       Chiusura / Attuale
                     </div>
-                    <div className="font-mono tabular-nums text-base font-bold text-slate-900">
+                    <div className="font-mono tabular-nums text-base font-bold text-slate-900 dark:text-slate-100">
                       {formatAsianLine(ah.closeLine)}
                     </div>
-                    <div className="font-mono tabular-nums text-xs text-slate-600 mt-0.5">
+                    <div className="font-mono tabular-nums text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                       Casa {formatOdd(ah.closeHome)} · Ospite {formatOdd(ah.closeAway)}
                     </div>
                   </div>
                 </div>
 
                 {/* Spread Shift Explanation Bar */}
-                <div className="px-3 py-1.5 bg-slate-50 text-xs flex items-center justify-between gap-2">
-                  <span className="text-slate-600">{ahShift.detailLabel}</span>
+                <div className="px-3 py-1.5 bg-slate-50 dark:bg-slate-950 text-xs flex items-center justify-between gap-2">
+                  <span className="text-slate-600 dark:text-slate-300">
+                    {ahShift.detailLabel}
+                  </span>
                   {ahShift.shifted && (
                     <span
                       className={`font-mono tabular-nums font-bold shrink-0 ${
                         ahShift.direction === 'inverted'
-                          ? 'text-amber-700'
+                          ? 'text-amber-700 dark:text-amber-400'
                           : ahShift.direction === 'home'
-                            ? 'text-emerald-700'
-                            : 'text-blue-700'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-blue-700 dark:text-blue-400'
                       }`}
                     >
-                      Δ {ah.lineDelta > 0 ? `+${ah.lineDelta.toFixed(2)}` : ah.lineDelta.toFixed(2)}
+                      Δ{' '}
+                      {ah.lineDelta > 0
+                        ? `+${ah.lineDelta.toFixed(2)}`
+                        : ah.lineDelta.toFixed(2)}
                     </span>
                   )}
                 </div>
 
                 {/* Multi-Bookmaker ScoreTrend Comparison */}
                 {ah.bookmakers && ah.bookmakers.length > 1 && (
-                  <div className="bg-white">
+                  <div className="bg-white dark:bg-slate-900">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="border-b border-slate-100 text-[11px] text-slate-400">
+                        <tr className="border-b border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 dark:text-slate-500">
                           <th className="py-1.5 pl-3 pr-2 font-medium">Bookmaker</th>
-                          <th className="py-1.5 px-2 text-right font-medium">Apertura (1 · 2)</th>
-                          <th className="py-1.5 px-2 text-right font-medium">Chiusura (1 · 2)</th>
+                          <th className="py-1.5 px-2 text-right font-medium">
+                            Apertura (1 · 2)
+                          </th>
+                          <th className="py-1.5 px-2 text-right font-medium">
+                            Chiusura (1 · 2)
+                          </th>
                           <th className="py-1.5 pl-2 pr-3 text-right font-medium">Δ Linea</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 font-mono tabular-nums">
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 font-mono tabular-nums">
                         {ah.bookmakers.map((bk) => (
-                          <tr key={bk.bookmaker} className="hover:bg-slate-50">
-                            <td className="py-1.5 pl-3 pr-2 font-sans font-medium text-slate-700">
+                          <tr
+                            key={bk.bookmaker}
+                            className="hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                          >
+                            <td className="py-1.5 pl-3 pr-2 font-sans font-medium text-slate-700 dark:text-slate-300">
                               {bk.bookmaker}
                             </td>
-                            <td className="py-1.5 px-2 text-right text-slate-600">
-                              <span className="font-semibold text-slate-800">
+                            <td className="py-1.5 px-2 text-right text-slate-600 dark:text-slate-400">
+                              <span className="font-semibold text-slate-800 dark:text-slate-200">
                                 {formatAsianLine(bk.openLine)}
                               </span>{' '}
-                              <span className="text-[11px] text-slate-400">
+                              <span className="text-[11px] text-slate-400 dark:text-slate-500">
                                 ({formatOdd(bk.openHome)}/{formatOdd(bk.openAway)})
                               </span>
                             </td>
-                            <td className="py-1.5 px-2 text-right text-slate-700">
-                              <span className="font-semibold text-slate-900">
+                            <td className="py-1.5 px-2 text-right text-slate-700 dark:text-slate-300">
+                              <span className="font-semibold text-slate-900 dark:text-slate-100">
                                 {formatAsianLine(bk.closeLine)}
                               </span>{' '}
-                              <span className="text-[11px] text-slate-500">
+                              <span className="text-[11px] text-slate-500 dark:text-slate-400">
                                 ({formatOdd(bk.closeHome)}/{formatOdd(bk.closeAway)})
                               </span>
                             </td>
                             <td
                               className={`py-1.5 pl-2 pr-3 text-right font-semibold ${
                                 !bk.lineShifted
-                                  ? 'text-slate-400'
+                                  ? 'text-slate-400 dark:text-slate-500'
                                   : bk.lineDelta < 0
-                                    ? 'text-emerald-700'
-                                    : 'text-blue-700'
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-blue-700 dark:text-blue-400'
                               }`}
                             >
                               {!bk.lineShifted
@@ -453,7 +487,7 @@ export function MatchDetailDrawer({
                 )}
               </div>
             ) : (
-              <div className="py-4 text-center text-xs text-slate-400 border border-slate-200 rounded-lg">
+              <div className="py-4 text-center text-xs text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-800 rounded-lg">
                 {match.hydrated
                   ? 'Quote Asian Handicap non disponibili per questo incontro.'
                   : 'Recupero quote Asian Handicap in corso...'}
@@ -464,27 +498,27 @@ export function MatchDetailDrawer({
           {/* Traditional Bookmaker Odds Breakdown */}
           <section className="space-y-2">
             <div className="flex items-center justify-between">
-              <h4 className="font-display text-sm font-semibold text-slate-900">
+              <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Quote 1X2 e Mercati Gol
               </h4>
               {odds?.bookmaker && (
-                <span className="text-xs text-slate-500">
+                <span className="text-xs text-slate-500 dark:text-slate-400">
                   Fonte: {odds.bookmaker}
                 </span>
               )}
             </div>
 
             {odds ? (
-              <div className="border border-slate-200 rounded-lg divide-y divide-slate-200">
-                <div className="grid grid-cols-3 divide-x divide-slate-200 text-center">
+              <div className="border border-slate-200 dark:border-slate-800 rounded-lg divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-slate-900">
+                <div className="grid grid-cols-3 divide-x divide-slate-200 dark:divide-slate-800 text-center">
                   <div className="p-2.5">
-                    <div className="text-xs text-slate-500 mb-0.5">
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mb-0.5">
                       1 ({match.homeCode})
                     </div>
-                    <div className="font-mono tabular-nums text-base font-bold text-slate-900">
+                    <div className="font-mono tabular-nums text-base font-bold text-slate-900 dark:text-slate-100">
                       {formatOdd(odds.odd1)}
                     </div>
-                    <div className="font-mono tabular-nums text-[11px] text-slate-400">
+                    <div className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
                       {prob1 !== null ? `Prob. ${prob1}%` : ''}
                       {odds.open1 && odds.open1 !== odds.odd1
                         ? ` · Ap. ${formatOdd(odds.open1)}`
@@ -492,11 +526,13 @@ export function MatchDetailDrawer({
                     </div>
                   </div>
                   <div className="p-2.5">
-                    <div className="text-xs text-slate-500 mb-0.5">X (Pareggio)</div>
-                    <div className="font-mono tabular-nums text-base font-bold text-slate-900">
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mb-0.5">
+                      X (Pareggio)
+                    </div>
+                    <div className="font-mono tabular-nums text-base font-bold text-slate-900 dark:text-slate-100">
                       {formatOdd(odds.oddX)}
                     </div>
-                    <div className="font-mono tabular-nums text-[11px] text-slate-400">
+                    <div className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
                       {probX !== null ? `Prob. ${probX}%` : ''}
                       {odds.openX && odds.openX !== odds.oddX
                         ? ` · Ap. ${formatOdd(odds.openX)}`
@@ -504,13 +540,13 @@ export function MatchDetailDrawer({
                     </div>
                   </div>
                   <div className="p-2.5">
-                    <div className="text-xs text-slate-500 mb-0.5">
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mb-0.5">
                       2 ({match.awayCode})
                     </div>
-                    <div className="font-mono tabular-nums text-base font-bold text-slate-900">
+                    <div className="font-mono tabular-nums text-base font-bold text-slate-900 dark:text-slate-100">
                       {formatOdd(odds.odd2)}
                     </div>
-                    <div className="font-mono tabular-nums text-[11px] text-slate-400">
+                    <div className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
                       {prob2 !== null ? `Prob. ${prob2}%` : ''}
                       {odds.open2 && odds.open2 !== odds.odd2
                         ? ` · Ap. ${formatOdd(odds.open2)}`
@@ -519,35 +555,43 @@ export function MatchDetailDrawer({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-4 divide-x divide-slate-200 text-center bg-slate-50/60">
+                <div className="grid grid-cols-4 divide-x divide-slate-200 dark:divide-slate-800 text-center bg-slate-50/60 dark:bg-slate-950/60">
                   <div className="p-2">
-                    <div className="text-[11px] text-slate-500">Over 2.5</div>
-                    <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 mt-0.5">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Over 2.5
+                    </div>
+                    <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
                       {formatOdd(odds.over25)}
                     </div>
                   </div>
                   <div className="p-2">
-                    <div className="text-[11px] text-slate-500">Under 2.5</div>
-                    <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 mt-0.5">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Under 2.5
+                    </div>
+                    <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
                       {formatOdd(odds.under25)}
                     </div>
                   </div>
                   <div className="p-2">
-                    <div className="text-[11px] text-slate-500">Goal (GG)</div>
-                    <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 mt-0.5">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Goal (GG)
+                    </div>
+                    <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
                       {formatOdd(odds.bttsYes)}
                     </div>
                   </div>
                   <div className="p-2">
-                    <div className="text-[11px] text-slate-500">No Goal (NG)</div>
-                    <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 mt-0.5">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      No Goal (NG)
+                    </div>
+                    <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
                       {formatOdd(odds.bttsNo)}
                     </div>
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="py-4 text-center text-xs text-slate-400 border border-slate-200 rounded-lg">
+              <div className="py-4 text-center text-xs text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-800 rounded-lg">
                 {match.hydrated
                   ? 'Quote 1X2 non ancora pubblicate per questo incontro.'
                   : 'Recupero quote in corso...'}
@@ -556,18 +600,18 @@ export function MatchDetailDrawer({
           </section>
 
           {/* Past Matches Mode Switch */}
-          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-            <span className="text-xs font-semibold text-slate-700">
+          <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
               Dettaglio gare recenti
             </span>
-            <div className="flex items-center p-0.5 bg-slate-100 rounded-md">
+            <div className="flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md">
               <button
                 type="button"
                 onClick={() => setDrawerMode('overall')}
                 className={`px-2.5 py-1 text-xs font-medium rounded-xs transition-colors cursor-pointer ${
                   drawerMode === 'overall'
-                    ? 'bg-white text-slate-900 font-semibold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 Overall (5G)
@@ -577,8 +621,8 @@ export function MatchDetailDrawer({
                 onClick={() => setDrawerMode('split')}
                 className={`px-2.5 py-1 text-xs font-medium rounded-xs transition-colors cursor-pointer ${
                   drawerMode === 'split'
-                    ? 'bg-white text-slate-900 font-semibold shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
                 U5 Casa / U5 Away
@@ -613,21 +657,24 @@ export function MatchDetailDrawer({
           {/* Direct Head to Head */}
           {match.h2hMatches && match.h2hMatches.length > 0 && (
             <section className="space-y-1.5">
-              <h4 className="font-display text-xs font-semibold text-slate-900">
+              <h4 className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
                 Precedenti Diretti (H2H)
               </h4>
-              <div className="border border-slate-200 rounded-lg overflow-hidden">
+              <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-white dark:bg-slate-900">
                 <table className="w-full text-left border-collapse text-xs">
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                     {match.h2hMatches.map((h) => (
-                      <tr key={h.id} className="hover:bg-slate-50">
-                        <td className="py-1.5 pl-3 pr-2 font-mono tabular-nums text-[11px] text-slate-400 w-16 whitespace-nowrap">
+                      <tr
+                        key={h.id}
+                        className="hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                      >
+                        <td className="py-1.5 pl-3 pr-2 font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500 w-16 whitespace-nowrap">
                           {h.dateFormatted}
                         </td>
-                        <td className="py-1.5 px-2 text-slate-700 truncate">
+                        <td className="py-1.5 px-2 text-slate-700 dark:text-slate-300 truncate">
                           {h.homeTeam} – {h.awayTeam}
                         </td>
-                        <td className="py-1.5 pl-2 pr-3 text-right font-mono tabular-nums font-semibold text-slate-900 w-16 whitespace-nowrap">
+                        <td className="py-1.5 pl-2 pr-3 text-right font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 w-16 whitespace-nowrap">
                           {h.score}
                         </td>
                       </tr>

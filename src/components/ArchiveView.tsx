@@ -9,10 +9,12 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Moon,
   RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sun,
   Trash2,
   X,
 } from 'lucide-react';
@@ -27,7 +29,6 @@ import {
   formatAsianLine,
   formatOdd,
   formatPPG,
-  formatSignedDiff,
 } from '../utils/analytics';
 import {
   exportArchivedRecordsToCSV,
@@ -58,6 +59,8 @@ interface ArchiveViewProps {
   isSyncingResults: boolean;
   onSaveNotes: (dateKey: string, notes: string) => Promise<void>;
   onDeleteArchive: (dateKey: string) => Promise<void>;
+  isDark: boolean;
+  onToggleTheme: () => void;
 }
 
 type ArchiveStatusFilter = 'all' | 'finished' | 'pending' | 'ahShift';
@@ -82,6 +85,8 @@ export function ArchiveView({
   isSyncingResults,
   onSaveNotes,
   onDeleteArchive,
+  isDark,
+  onToggleTheme,
 }: ArchiveViewProps) {
   const [archivedMatches, setArchivedMatches] = useState<ArchivedMatchRecord[]>([]);
   const [isLoadingMatches, setIsLoadingMatches] = useState<boolean>(false);
@@ -302,10 +307,32 @@ export function ArchiveView({
     exportArchivedRecordsToCSV(currentDayKey || 'oggi', tempRecords);
   };
 
+  const themeToggleButton = (
+    <button
+      type="button"
+      onClick={onToggleTheme}
+      aria-label={isDark ? 'Passa alla modalità chiara' : 'Passa alla modalità scura'}
+      title={isDark ? 'Passa a tema chiaro' : 'Passa a tema scuro'}
+      className="inline-flex items-center gap-1.5 px-2.5 h-8 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded transition-colors whitespace-nowrap cursor-pointer shrink-0"
+    >
+      {isDark ? (
+        <>
+          <Sun className="w-3.5 h-3.5 text-amber-400" />
+          <span className="hidden sm:inline">Chiaro</span>
+        </>
+      ) : (
+        <>
+          <Moon className="w-3.5 h-3.5 text-slate-600" />
+          <span className="hidden sm:inline">Scuro</span>
+        </>
+      )}
+    </button>
+  );
+
   if (!authReady) {
     return (
       <main className="flex-1 max-w-[1640px] w-full mx-auto px-4 py-8">
-        <div className="bg-white border border-slate-200 rounded-md p-6 text-center text-xs text-slate-500">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-6 text-center text-xs text-slate-500 dark:text-slate-400">
           Inizializzazione Archivio Cloud...
         </div>
       </main>
@@ -315,23 +342,26 @@ export function ArchiveView({
   if (!user) {
     return (
       <main className="flex-1 max-w-[960px] w-full mx-auto px-4 py-8">
-        <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
-          <div className="space-y-1">
-            <h1 className="font-display text-xl font-bold tracking-tight text-slate-900">
-              Archivio Storico Fine Giornata
-            </h1>
-            <p className="text-xs text-slate-600 max-w-2xl">
-              Conserva a fine giornata tutte le partite dei campionati selezionati con risultati
-              finali ufficiali, PPG Overall, U5 Casa / U5 Away, quote 1X2 e linee Asian Apertura /
-              Chiusura.
-            </p>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-6 space-y-4 transition-colors">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <h1 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                Archivio Storico Fine Giornata
+              </h1>
+              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-2xl">
+                Conserva a fine giornata tutte le partite dei campionati selezionati con risultati
+                finali ufficiali, PPG Overall, U5 Casa / U5 Away, quote 1X2 e linee Asian Apertura /
+                Chiusura.
+              </p>
+            </div>
+            {themeToggleButton}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
             <button
               type="button"
               onClick={() => void onSignIn()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 rounded-md transition-colors cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5" />
               <span>Accedi con Google per attivare l&apos;Archivio Cloud</span>
@@ -341,7 +371,7 @@ export function ArchiveView({
               <button
                 type="button"
                 onClick={handleExportCurrentSnapshotCsv}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Scarica CSV Giornata ({currentDayMatchesCount} match)</span>
@@ -356,20 +386,22 @@ export function ArchiveView({
   return (
     <div className="flex-1 flex flex-col lg:flex-row max-w-[1640px] w-full mx-auto">
       {/* Compact Left Sidebar: Saved Historical Dates */}
-      <aside className="w-full lg:w-60 shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col">
-        <div className="p-2.5 border-b border-slate-200 space-y-2">
+      <aside className="w-full lg:w-60 shrink-0 bg-white dark:bg-slate-900 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 flex flex-col transition-colors">
+        <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <div className="text-xs font-semibold text-slate-900 truncate">
+              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                 Archivio Cloud
               </div>
-              <div className="text-[10px] text-slate-500 truncate">{user.email}</div>
+              <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                {user.email}
+              </div>
             </div>
             <button
               type="button"
               onClick={() => void onSignOut()}
               title="Disconnetti account"
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-slate-600 hover:text-slate-900 border border-slate-200 rounded hover:bg-slate-50 cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer shrink-0"
             >
               <LogOut className="w-3 h-3" />
               <span>Esci</span>
@@ -381,7 +413,7 @@ export function ArchiveView({
               type="button"
               disabled={isArchivingCurrentDay}
               onClick={() => void onArchiveCurrentDay()}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded transition-colors cursor-pointer"
+              className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 rounded transition-colors cursor-pointer"
             >
               <Archive className="w-3.5 h-3.5" />
               <span>
@@ -393,13 +425,13 @@ export function ArchiveView({
           )}
         </div>
 
-        <div className="px-3 py-1.5 border-b border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
+        <div className="px-3 py-1.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
           <span>Giornate ({archives.length})</span>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-slate-100 max-h-[200px] lg:max-h-[calc(100vh-10rem)]">
+        <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80 max-h-[200px] lg:max-h-[calc(100vh-10rem)]">
           {archives.length === 0 ? (
-            <div className="p-3.5 text-xs text-slate-500 leading-relaxed">
+            <div className="p-3.5 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
               Nessuna giornata archiviata. Premi &ldquo;Salva&rdquo; qui sopra o &ldquo;Conserva
               Giornata&rdquo; nella vista partite.
             </div>
@@ -414,22 +446,26 @@ export function ArchiveView({
                   type="button"
                   onClick={() => onSelectDateKey(item.dateKey)}
                   className={`w-full text-left px-3 py-2 transition-colors cursor-pointer ${
-                    isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                    isSelected
+                      ? 'bg-blue-50/70 dark:bg-blue-950/45'
+                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono tabular-nums text-xs font-bold text-slate-900">
+                    <span className="font-mono tabular-nums text-xs font-bold text-slate-900 dark:text-slate-100">
                       {item.dateKey}
                     </span>
                     <span
                       className={`font-mono tabular-nums text-[10px] font-semibold ${
-                        allDone ? 'text-emerald-700' : 'text-amber-700'
+                        allDone
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-amber-700 dark:text-amber-400'
                       }`}
                     >
                       {item.finishedCount}/{item.totalMatches} FT
                     </span>
                   </div>
-                  <div className="text-[11px] text-slate-500 capitalize truncate">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 capitalize truncate">
                     {item.dateLabel}
                   </div>
                 </button>
@@ -442,11 +478,12 @@ export function ArchiveView({
       {/* Main Content: Selected Day Historical Analytics & Compact Table */}
       <main className="flex-1 min-w-0 px-3 sm:px-4 py-2.5 space-y-2">
         {!activeArchive ? (
-          <div className="bg-white border border-slate-200 rounded-md p-8 text-center space-y-2.5">
-            <h2 className="font-display text-base font-bold text-slate-900">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-8 text-center space-y-3 transition-colors">
+            <div className="flex justify-end">{themeToggleButton}</div>
+            <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
               Archivio Storico pronto
             </h2>
-            <p className="text-xs text-slate-600 max-w-md mx-auto">
+            <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto">
               Salva la giornata corrente ({currentDayLabel || currentDayKey}) per conservare
               risultati finali, PPG Overall + U5 Casa/Away e quote Asian.
             </p>
@@ -455,7 +492,7 @@ export function ArchiveView({
                 type="button"
                 disabled={isArchivingCurrentDay}
                 onClick={() => void onArchiveCurrentDay()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 rounded cursor-pointer"
               >
                 <Archive className="w-3.5 h-3.5" />
                 <span>
@@ -468,25 +505,25 @@ export function ArchiveView({
           </div>
         ) : (
           <>
-            {/* Compact Header + Actions + Inline KPI Strip */}
+            {/* Compact Header + Actions */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-baseline gap-2 min-w-0">
-                <h1 className="font-display text-base font-bold text-slate-900 capitalize">
+                <h1 className="font-display text-base font-bold text-slate-900 dark:text-slate-100 capitalize">
                   {activeArchive.dateLabel}
                 </h1>
-                <span className="font-mono tabular-nums text-xs text-slate-500">
+                <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
                   ({activeArchive.dateKey})
                 </span>
-                <span className="text-slate-300">·</span>
-                <span className="text-xs text-slate-500">
+                <span className="text-slate-300 dark:text-slate-700">·</span>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
                   {postMatchStats.pendingTotal === 0 && archivedMatches.length > 0
                     ? 'Tutti i finali bloccati'
                     : `${postMatchStats.pendingTotal} da consolidare`}
                 </span>
                 {archiveProgressText && (
                   <>
-                    <span className="text-slate-300">·</span>
-                    <span className="text-xs text-blue-700 font-medium">
+                    <span className="text-slate-300 dark:text-slate-700">·</span>
+                    <span className="text-xs text-blue-700 dark:text-blue-400 font-medium">
                       {archiveProgressText}
                     </span>
                   </>
@@ -498,7 +535,7 @@ export function ArchiveView({
                   type="button"
                   disabled={isSyncingResults || postMatchStats.pendingTotal === 0}
                   onClick={() => void onSyncDayResults(activeArchive, archivedMatches)}
-                  className="inline-flex items-center gap-1.5 px-2.5 h-7 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 rounded transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 h-7 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-50 rounded transition-colors cursor-pointer"
                 >
                   <RefreshCw
                     className={`w-3 h-3 ${isSyncingResults ? 'animate-spin' : ''}`}
@@ -518,7 +555,7 @@ export function ArchiveView({
                   onClick={() =>
                     exportArchivedRecordsToCSV(activeArchive.dateKey, archivedMatches)
                   }
-                  className="inline-flex items-center gap-1 px-2.5 h-7 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 h-7 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 rounded transition-colors cursor-pointer"
                 >
                   <Download className="w-3 h-3" />
                   <span>CSV</span>
@@ -535,14 +572,14 @@ export function ArchiveView({
                       archivedMatches
                     )
                   }
-                  className="inline-flex items-center gap-1 px-2.5 h-7 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 rounded transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 h-7 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 rounded transition-colors cursor-pointer"
                 >
                   <FileJson className="w-3 h-3" />
                   <span>JSON</span>
                 </button>
 
                 {confirmDeleteKey === activeArchive.dateKey ? (
-                  <div className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded px-2 h-7">
+                  <div className="inline-flex items-center gap-1 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 rounded px-2 h-7">
                     <button
                       type="button"
                       disabled={isDeleting}
@@ -554,7 +591,7 @@ export function ArchiveView({
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteKey(null)}
-                      className="px-1 text-[11px] text-slate-600 hover:text-slate-900 cursor-pointer"
+                      className="px-1 text-[11px] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
                     >
                       No
                     </button>
@@ -563,49 +600,81 @@ export function ArchiveView({
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteKey(activeArchive.dateKey)}
-                    className="inline-flex items-center gap-1 px-2 h-7 text-xs font-medium text-rose-700 bg-white border border-slate-200 hover:bg-rose-50 rounded transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 h-7 text-xs font-medium text-rose-700 dark:text-rose-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-rose-50 dark:hover:bg-rose-950/50 rounded transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={onToggleTheme}
+                  aria-label={
+                    isDark ? 'Passa alla modalità chiara' : 'Passa alla modalità scura'
+                  }
+                  title={isDark ? 'Passa a tema chiaro' : 'Passa a tema scuro'}
+                  className="inline-flex items-center gap-1.5 px-2.5 h-7 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {isDark ? (
+                    <>
+                      <Sun className="w-3 h-3 text-amber-400" />
+                      <span className="hidden sm:inline">Chiaro</span>
+                    </>
+                  ) : (
+                    <>
+                      <Moon className="w-3 h-3 text-slate-600" />
+                      <span className="hidden sm:inline">Scuro</span>
+                    </>
+                  )}
+                </button>
               </div>
             </div>
 
             {/* Compact Single-Row Post-Match KPI Bar */}
-            <div className="bg-white border border-slate-200 rounded-md px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs transition-colors">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
                 <span>
-                  <span className="font-sans text-slate-500">FT: </span>
-                  <strong className="text-slate-900">
+                  <span className="font-sans text-slate-500 dark:text-slate-400">FT: </span>
+                  <strong className="text-slate-900 dark:text-slate-100">
                     {postMatchStats.finishedTotal}/{archivedMatches.length}
                   </strong>{' '}
-                  <span className="text-slate-400">
-                    (1:{postMatchStats.count1} · X:{postMatchStats.countX} · 2:{postMatchStats.count2}
-                    {postMatchStats.over25Pct !== null ? ` · O2.5:${postMatchStats.over25Pct}%` : ''})
+                  <span className="text-slate-400 dark:text-slate-500">
+                    (1:{postMatchStats.count1} · X:{postMatchStats.countX} · 2:
+                    {postMatchStats.count2}
+                    {postMatchStats.over25Pct !== null
+                      ? ` · O2.5:${postMatchStats.over25Pct}%`
+                      : ''}
+                    )
                   </span>
                 </span>
-                <span className="text-slate-300">·</span>
+                <span className="text-slate-300 dark:text-slate-700">·</span>
                 <span>
-                  <span className="font-sans text-slate-500">Fav PPG (|Δ|≥0.8): </span>
-                  <strong className="text-blue-700">
+                  <span className="font-sans text-slate-500 dark:text-slate-400">
+                    Fav PPG (|Δ|≥0.8):{' '}
+                  </span>
+                  <strong className="text-blue-700 dark:text-blue-400">
                     {postMatchStats.ppgFavWinPct !== null
                       ? `${postMatchStats.ppgFavWinPct}% V (${postMatchStats.ppgFavUnbeatenPct}% 1X/X2)`
                       : '—'}
                   </strong>
                 </span>
-                <span className="text-slate-300">·</span>
+                <span className="text-slate-300 dark:text-slate-700">·</span>
                 <span>
-                  <span className="font-sans text-slate-500">Shift AH: </span>
-                  <strong className="text-emerald-700">
+                  <span className="font-sans text-slate-500 dark:text-slate-400">
+                    Shift AH:{' '}
+                  </span>
+                  <strong className="text-emerald-700 dark:text-emerald-400">
                     {postMatchStats.ahShiftWinPct !== null
                       ? `${postMatchStats.ahShiftWinPct}% V`
                       : '—'}
                   </strong>
                 </span>
-                <span className="text-slate-300">·</span>
+                <span className="text-slate-300 dark:text-slate-700">·</span>
                 <span>
-                  <span className="font-sans text-slate-500">Quota Media V: </span>
-                  <strong className="text-slate-900">
+                  <span className="font-sans text-slate-500 dark:text-slate-400">
+                    Quota Media V:{' '}
+                  </span>
+                  <strong className="text-slate-900 dark:text-slate-100">
                     {postMatchStats.avgWinningOdd ?? '—'}
                   </strong>
                 </span>
@@ -613,21 +682,21 @@ export function ArchiveView({
             </div>
 
             {/* Compact Toolbar: Search + Collapsible "Filtri" Window + Day Note */}
-            <div className="bg-white border border-slate-200 rounded-md px-2.5 py-1.5 flex flex-wrap items-center gap-2">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-2.5 py-1.5 flex flex-wrap items-center gap-2 transition-colors">
               <div className="relative flex-1 min-w-[180px]">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Cerca squadra o lega nell'archivio..."
-                  className="w-full h-8 pl-8 pr-7 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded focus:bg-white focus:border-blue-600 focus:outline-none"
+                  className="w-full h-8 pl-8 pr-7 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded focus:bg-white dark:focus:bg-slate-900 focus:border-blue-600 dark:focus:border-blue-500 focus:outline-none transition-colors"
                 />
                 {searchQuery && (
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -642,8 +711,8 @@ export function ArchiveView({
                   onClick={() => setFiltersOpen((p) => !p)}
                   className={`inline-flex items-center gap-1.5 px-3 h-8 text-xs font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
                     filtersOpen || activeFiltersCount > 0
-                      ? 'bg-blue-50 border-blue-300 text-blue-800'
-                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      ? 'bg-blue-50 dark:bg-blue-950/60 border-blue-300 dark:border-blue-700 text-blue-800 dark:text-blue-300'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
                   }`}
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -658,124 +727,146 @@ export function ArchiveView({
                 </button>
 
                 {filtersOpen && (
-                  <div
-                    role="dialog"
-                    aria-label="Filtri"
-                    className="absolute right-0 sm:left-0 sm:right-auto z-40 mt-1.5 w-[min(92vw,420px)] bg-white border border-slate-200 rounded-lg shadow-lg p-3.5 space-y-3"
-                  >
-                    <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                      <span className="font-display text-xs font-bold text-slate-900">
-                        Filtri
-                      </span>
-                      <div className="flex items-center gap-2">
-                        {activeFiltersCount > 0 && (
+                  <>
+                    {/* Mobile Backdrop */}
+                    <div
+                      className="fixed inset-0 z-40 bg-slate-900/55 dark:bg-black/70 md:hidden"
+                      onClick={() => setFiltersOpen(false)}
+                      aria-hidden="true"
+                    />
+
+                    <div
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label="Filtri"
+                      className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[calc(100vw-2rem)] max-w-[420px] max-h-[85dvh] overflow-y-auto md:absolute md:top-full md:left-1/2 md:-translate-x-1/2 md:translate-y-0 md:mt-1.5 md:w-[420px] md:max-h-none bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl md:rounded-lg shadow-2xl md:shadow-xl p-4 md:p-3.5 space-y-3"
+                    >
+                      <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+                        <span className="font-display text-xs font-bold text-slate-900 dark:text-slate-100">
+                          Filtri
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {activeFiltersCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={handleResetFilters}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Azzera</span>
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={handleResetFilters}
-                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-800 cursor-pointer"
+                            onClick={() => setFiltersOpen(false)}
+                            aria-label="Chiudi finestra filtri"
+                            className="p-1 text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 rounded cursor-pointer"
                           >
-                            <RotateCcw className="w-3 h-3" />
-                            <span>Azzera</span>
+                            <X className="w-4 h-4 md:w-3.5 md:h-3.5" />
                           </button>
-                        )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          Stato e Spread AH
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded">
+                          {(
+                            [
+                              { id: 'all', label: 'Tutte' },
+                              { id: 'finished', label: 'Concluse' },
+                              { id: 'pending', label: 'Da cons.' },
+                              { id: 'ahShift', label: 'Shift AH' },
+                            ] as Array<{ id: ArchiveStatusFilter; label: string }>
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setStatusFilter(opt.id)}
+                              className={`py-1.5 md:py-1 text-[11px] rounded-xs cursor-pointer ${
+                                statusFilter === opt.id
+                                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-2xs'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          Esito Finale 1X2
+                        </div>
+                        <div className="grid grid-cols-4 gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded">
+                          {(
+                            [
+                              { id: 'all', label: 'Tutti' },
+                              { id: '1', label: 'Esito 1' },
+                              { id: 'X', label: 'Esito X' },
+                              { id: '2', label: 'Esito 2' },
+                            ] as Array<{ id: OutcomeFilter; label: string }>
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setOutcomeFilter(opt.id)}
+                              className={`py-1.5 md:py-1 text-[11px] rounded-xs cursor-pointer ${
+                                outcomeFilter === opt.id
+                                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-2xs'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          Base calcolo KPI Favorita PPG
+                        </div>
+                        <div className="grid grid-cols-2 gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded">
+                          <button
+                            type="button"
+                            onClick={() => setPPGMode('overall')}
+                            className={`py-1.5 md:py-1 text-[11px] rounded-xs cursor-pointer ${
+                              ppgMode === 'overall'
+                                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-2xs'
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                            }`}
+                          >
+                            Overall
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPPGMode('split')}
+                            className={`py-1.5 md:py-1 text-[11px] rounded-xs cursor-pointer ${
+                              ppgMode === 'split'
+                                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-2xs'
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                            }`}
+                          >
+                            U5 Casa / U5 Away
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Mobile Confirm Action */}
+                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800 md:hidden">
                         <button
                           type="button"
                           onClick={() => setFiltersOpen(false)}
-                          className="p-1 text-slate-400 hover:text-slate-800 rounded cursor-pointer"
+                          className="w-full h-9 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 rounded-lg transition-colors cursor-pointer"
                         >
-                          <X className="w-3.5 h-3.5" />
+                          Applica ({filteredMatches.length} partite)
                         </button>
                       </div>
                     </div>
-
-                    <div className="space-y-1">
-                      <div className="text-[11px] font-medium text-slate-500">
-                        Stato e Spread AH
-                      </div>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-0.5 p-0.5 bg-slate-100 rounded">
-                        {(
-                          [
-                            { id: 'all', label: 'Tutte' },
-                            { id: 'finished', label: 'Concluse' },
-                            { id: 'pending', label: 'Da cons.' },
-                            { id: 'ahShift', label: 'Shift AH' },
-                          ] as Array<{ id: ArchiveStatusFilter; label: string }>
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setStatusFilter(opt.id)}
-                            className={`py-1 text-[11px] rounded-xs cursor-pointer ${
-                              statusFilter === opt.id
-                                ? 'bg-white text-slate-900 font-semibold shadow-2xs'
-                                : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="text-[11px] font-medium text-slate-500">
-                        Esito Finale 1X2
-                      </div>
-                      <div className="grid grid-cols-4 gap-0.5 p-0.5 bg-slate-100 rounded">
-                        {(
-                          [
-                            { id: 'all', label: 'Tutti' },
-                            { id: '1', label: 'Esito 1' },
-                            { id: 'X', label: 'Esito X' },
-                            { id: '2', label: 'Esito 2' },
-                          ] as Array<{ id: OutcomeFilter; label: string }>
-                        ).map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => setOutcomeFilter(opt.id)}
-                            className={`py-1 text-[11px] rounded-xs cursor-pointer ${
-                              outcomeFilter === opt.id
-                                ? 'bg-white text-slate-900 font-semibold shadow-2xs'
-                                : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="text-[11px] font-medium text-slate-500">
-                        Base calcolo KPI Favorita PPG
-                      </div>
-                      <div className="grid grid-cols-2 gap-0.5 p-0.5 bg-slate-100 rounded">
-                        <button
-                          type="button"
-                          onClick={() => setPPGMode('overall')}
-                          className={`py-1 text-[11px] rounded-xs cursor-pointer ${
-                            ppgMode === 'overall'
-                              ? 'bg-white text-slate-900 font-semibold shadow-2xs'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          Overall
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPPGMode('split')}
-                          className={`py-1 text-[11px] rounded-xs cursor-pointer ${
-                            ppgMode === 'split'
-                              ? 'bg-white text-slate-900 font-semibold shadow-2xs'
-                              : 'text-slate-600 hover:text-slate-900'
-                          }`}
-                        >
-                          U5 Casa / U5 Away
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+                  </>
                 )}
               </div>
 
@@ -789,76 +880,66 @@ export function ArchiveView({
                   onChange={(e) => setNotesDraft(e.target.value)}
                   placeholder="Nota di fine giornata..."
                   aria-label="Nota di fine giornata"
-                  className="flex-1 h-8 px-2.5 text-xs text-slate-900 bg-slate-50 border border-slate-200 rounded focus:bg-white focus:border-blue-600 focus:outline-none"
+                  className="flex-1 h-8 px-2.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded focus:bg-white dark:focus:bg-slate-900 focus:border-blue-600 dark:focus:border-blue-500 focus:outline-none transition-colors"
                 />
                 <button
                   type="button"
                   disabled={isSavingNotes || notesDraft === activeArchive.notes}
                   onClick={() => void handleSaveNotesClick()}
-                  className="inline-flex items-center gap-1 px-2.5 h-8 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 disabled:opacity-45 rounded transition-colors cursor-pointer shrink-0"
+                  className="inline-flex items-center gap-1 px-2.5 h-8 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-45 rounded transition-colors cursor-pointer shrink-0"
                 >
                   {notesSavedToast ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-700" />
+                    <Check className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
                   ) : (
                     <span>{isSavingNotes ? '...' : 'Salva Nota'}</span>
                   )}
                 </button>
               </div>
 
-              <span className="font-mono tabular-nums text-[11px] text-slate-500 shrink-0">
+              <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
                 {filteredMatches.length}/{archivedMatches.length}
               </span>
             </div>
 
-            {/* Historical Archived Matches Compact Table (All PPGs Visible, Zero V/N/P Form) */}
-            <div className="bg-white border border-slate-200 rounded-md overflow-hidden">
+            {/* Historical Archived Matches Compact Table (All PPGs Visible, No PPG Deltas, Zero V/N/P Form) */}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden transition-colors">
               {isLoadingMatches ? (
-                <div className="p-6 text-center text-xs text-slate-500">
+                <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
                   Caricamento partite archiviate...
                 </div>
               ) : filteredMatches.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-500">
+                <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
                   Nessuna partita corrisponde ai filtri selezionati.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse min-w-[980px]">
+                  <table className="w-full text-left border-collapse min-w-[840px]">
                     <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600">
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
                         <th className="py-1.5 pl-3 pr-1.5 w-28">Ora / Lega</th>
                         <th className="py-1.5 px-2">Partita</th>
                         <th className="py-1.5 px-1.5 text-center w-20">Finale</th>
-                        <th className="py-1.5 px-1.5 text-right border-l border-slate-200/80">
+                        <th className="py-1.5 px-1.5 text-right border-l border-slate-200/80 dark:border-slate-800">
                           PPG C
                         </th>
                         <th className="py-1.5 px-1.5 text-right">PPG O</th>
-                        <th className="py-1.5 px-1.5 text-right">Δ Gen</th>
-                        <th className="py-1.5 px-1.5 text-right border-l border-slate-200/80 bg-slate-100/50">
+                        <th className="py-1.5 px-1.5 text-right border-l border-slate-200/80 dark:border-slate-800 bg-slate-100/50 dark:bg-slate-900/80">
                           U5 Casa
                         </th>
-                        <th className="py-1.5 px-1.5 text-right bg-slate-100/50">U5 Away</th>
-                        <th className="py-1.5 px-1.5 text-right bg-slate-100/50">Δ C/A</th>
-                        <th className="py-1.5 px-2 text-center border-l border-slate-200/80">
+                        <th className="py-1.5 px-1.5 text-right bg-slate-100/50 dark:bg-slate-900/80">
+                          U5 Away
+                        </th>
+                        <th className="py-1.5 px-2 text-center border-l border-slate-200/80 dark:border-slate-800">
                           1 · X · 2
                         </th>
                         <th className="py-1.5 px-1.5 text-center">O/U 2.5</th>
-                        <th className="py-1.5 pl-2 pr-3 text-right border-l border-slate-200/80">
+                        <th className="py-1.5 pl-2 pr-3 text-right border-l border-slate-200/80 dark:border-slate-800">
                           AH Ap → Ch
                         </th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 text-xs">
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
                       {filteredMatches.map((m) => {
-                        const ovValid = m.homeOverallPPG >= 0 && m.awayOverallPPG >= 0;
-                        const ovDiff = ovValid
-                          ? Number((m.homeOverallPPG - m.awayOverallPPG).toFixed(2))
-                          : null;
-
-                        const spValid = m.homeSplitPPG >= 0 && m.awaySplitPPG >= 0;
-                        const spDiff = spValid
-                          ? Number((m.homeSplitPPG - m.awaySplitPPG).toFixed(2))
-                          : null;
-
                         const isFinished =
                           m.status === 'finished' && m.homeScore >= 0 && m.awayScore >= 0;
                         const totalGoals = isFinished ? m.homeScore + m.awayScore : null;
@@ -867,10 +948,10 @@ export function ArchiveView({
                           if (res === '-') return null;
                           const color =
                             res === '1'
-                              ? 'text-blue-700 font-bold'
+                              ? 'text-blue-700 dark:text-blue-400 font-bold'
                               : res === '2'
-                                ? 'text-indigo-700 font-bold'
-                                : 'text-amber-700 font-bold';
+                                ? 'text-indigo-700 dark:text-indigo-400 font-bold'
+                                : 'text-amber-700 dark:text-amber-400 font-bold';
                           return (
                             <span className={`font-mono tabular-nums text-[10px] ${color}`}>
                               ({res})
@@ -881,15 +962,15 @@ export function ArchiveView({
                         return (
                           <tr
                             key={m.matchId}
-                            className="hover:bg-slate-50/80 transition-colors"
+                            className="hover:bg-slate-50/80 dark:hover:bg-slate-800/60 transition-colors"
                           >
                             {/* Kickoff & League */}
                             <td className="py-1.5 pl-3 pr-1.5 align-middle whitespace-nowrap">
-                              <div className="font-mono tabular-nums text-[11px] font-semibold text-slate-900 leading-tight">
+                              <div className="font-mono tabular-nums text-[11px] font-semibold text-slate-900 dark:text-slate-100 leading-tight">
                                 {m.kickoffTime}
                               </div>
                               <div
-                                className="text-[10px] text-slate-400 max-w-[130px] truncate leading-tight"
+                                className="text-[10px] text-slate-400 dark:text-slate-500 max-w-[130px] truncate leading-tight"
                                 title={`${m.country} · ${m.leagueName}`}
                               >
                                 {m.country} · {m.leagueName}
@@ -897,19 +978,19 @@ export function ArchiveView({
                             </td>
 
                             {/* Teams (with pure numeric rank if stored, zero V/N/P form) */}
-                            <td className="py-1.5 px-2 align-middle min-w-[165px]">
+                            <td className="py-1.5 px-2 align-middle min-w-[170px]">
                               <div className="flex items-baseline gap-1 leading-snug">
                                 <span
                                   className={`truncate ${
                                     m.finalResult === '1'
-                                      ? 'font-bold text-slate-950'
-                                      : 'font-medium text-slate-800'
+                                      ? 'font-bold text-slate-950 dark:text-white'
+                                      : 'font-medium text-slate-800 dark:text-slate-200'
                                   }`}
                                 >
                                   {m.homeTeam}
                                 </span>
                                 {typeof m.homeRank === 'number' && m.homeRank > 0 && (
-                                  <span className="font-mono tabular-nums text-[10px] text-slate-400 shrink-0">
+                                  <span className="font-mono tabular-nums text-[10px] text-slate-400 dark:text-slate-500 shrink-0">
                                     {m.homeRank}
                                   </span>
                                 )}
@@ -918,14 +999,14 @@ export function ArchiveView({
                                 <span
                                   className={`truncate ${
                                     m.finalResult === '2'
-                                      ? 'font-bold text-slate-950'
-                                      : 'font-medium text-slate-700'
+                                      ? 'font-bold text-slate-950 dark:text-white'
+                                      : 'font-medium text-slate-700 dark:text-slate-300'
                                   }`}
                                 >
                                   {m.awayTeam}
                                 </span>
                                 {typeof m.awayRank === 'number' && m.awayRank > 0 && (
-                                  <span className="font-mono tabular-nums text-[10px] text-slate-400 shrink-0">
+                                  <span className="font-mono tabular-nums text-[10px] text-slate-400 dark:text-slate-500 shrink-0">
                                     {m.awayRank}
                                   </span>
                                 )}
@@ -935,18 +1016,18 @@ export function ArchiveView({
                             {/* Final Score & Locked Outcome */}
                             <td className="py-1.5 px-1.5 align-middle text-center whitespace-nowrap">
                               {isFinished ? (
-                                <div className="inline-flex items-center gap-1 font-mono tabular-nums text-xs font-bold text-slate-900">
+                                <div className="inline-flex items-center gap-1 font-mono tabular-nums text-xs font-bold text-slate-900 dark:text-slate-100">
                                   <span>
                                     {m.homeScore}-{m.awayScore}
                                   </span>
                                   {renderOutcomeLabel(m.finalResult)}
                                   <Lock
-                                    className="w-2.5 h-2.5 text-slate-400"
+                                    className="w-2.5 h-2.5 text-slate-400 dark:text-slate-500"
                                     aria-label="Risultato finale bloccato"
                                   />
                                 </div>
                               ) : (
-                                <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                                <span className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
                                   {m.status === 'live'
                                     ? `${m.homeScore >= 0 ? m.homeScore : 0}-${m.awayScore >= 0 ? m.awayScore : 0}`
                                     : m.status === 'postponed'
@@ -956,52 +1037,30 @@ export function ArchiveView({
                               )}
                             </td>
 
-                            {/* Overall PPG: C, O, Delta */}
-                            <td className="py-1.5 px-1.5 align-middle text-right font-mono tabular-nums border-l border-slate-100">
+                            {/* Overall PPG: C & O (Clean: No Delta Column) */}
+                            <td className="py-1.5 px-1.5 align-middle text-right font-mono tabular-nums text-slate-800 dark:text-slate-200 border-l border-slate-100 dark:border-slate-800/80">
                               {m.homeOverallPPG >= 0 ? formatPPG(m.homeOverallPPG) : '—'}
                             </td>
-                            <td className="py-1.5 px-1.5 align-middle text-right font-mono tabular-nums">
+                            <td className="py-1.5 px-1.5 align-middle text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
                               {m.awayOverallPPG >= 0 ? formatPPG(m.awayOverallPPG) : '—'}
                             </td>
-                            <td
-                              className={`py-1.5 px-1.5 align-middle text-right font-mono tabular-nums ${
-                                ovDiff !== null && ovDiff >= 0.8
-                                  ? 'text-emerald-700 font-bold'
-                                  : ovDiff !== null && ovDiff <= -0.8
-                                    ? 'text-blue-700 font-bold'
-                                    : 'text-slate-500'
-                              }`}
-                            >
-                              {formatSignedDiff(ovDiff)}
-                            </td>
 
-                            {/* Split U5 Casa & U5 Away + Delta */}
-                            <td className="py-1.5 px-1.5 align-middle text-right font-mono tabular-nums border-l border-slate-100 bg-slate-50/45">
+                            {/* Split U5 Casa & U5 Away (Clean: No Delta Column) */}
+                            <td className="py-1.5 px-1.5 align-middle text-right font-mono tabular-nums text-slate-800 dark:text-slate-200 border-l border-slate-100 dark:border-slate-800/80 bg-slate-50/45 dark:bg-slate-950/45">
                               {m.homeSplitPPG >= 0 ? formatPPG(m.homeSplitPPG) : '—'}
                             </td>
-                            <td className="py-1.5 px-1.5 align-middle text-right font-mono tabular-nums bg-slate-50/45">
+                            <td className="py-1.5 px-1.5 align-middle text-right font-mono tabular-nums text-slate-800 dark:text-slate-200 bg-slate-50/45 dark:bg-slate-950/45">
                               {m.awaySplitPPG >= 0 ? formatPPG(m.awaySplitPPG) : '—'}
-                            </td>
-                            <td
-                              className={`py-1.5 px-1.5 align-middle text-right font-mono tabular-nums bg-slate-50/45 ${
-                                spDiff !== null && spDiff >= 0.8
-                                  ? 'text-emerald-700 font-bold'
-                                  : spDiff !== null && spDiff <= -0.8
-                                    ? 'text-blue-700 font-bold'
-                                    : 'text-slate-500'
-                              }`}
-                            >
-                              {formatSignedDiff(spDiff)}
                             </td>
 
                             {/* 1X2 Odds */}
-                            <td className="py-1.5 px-2 align-middle text-center whitespace-nowrap font-mono tabular-nums border-l border-slate-100">
+                            <td className="py-1.5 px-2 align-middle text-center whitespace-nowrap font-mono tabular-nums border-l border-slate-100 dark:border-slate-800/80">
                               <div className="inline-grid grid-cols-3 gap-1 text-[11px]">
                                 <span
                                   className={`px-1 py-0.5 rounded ${
                                     isFinished && m.finalResult === '1'
-                                      ? 'bg-emerald-50 text-emerald-800 font-bold ring-1 ring-emerald-300'
-                                      : 'text-slate-700'
+                                      ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 font-bold ring-1 ring-emerald-300 dark:ring-emerald-700'
+                                      : 'text-slate-700 dark:text-slate-300'
                                   }`}
                                 >
                                   {m.odd1 > 1 ? formatOdd(m.odd1) : '—'}
@@ -1009,8 +1068,8 @@ export function ArchiveView({
                                 <span
                                   className={`px-1 py-0.5 rounded ${
                                     isFinished && m.finalResult === 'X'
-                                      ? 'bg-emerald-50 text-emerald-800 font-bold ring-1 ring-emerald-300'
-                                      : 'text-slate-700'
+                                      ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 font-bold ring-1 ring-emerald-300 dark:ring-emerald-700'
+                                      : 'text-slate-700 dark:text-slate-300'
                                   }`}
                                 >
                                   {m.oddX > 1 ? formatOdd(m.oddX) : '—'}
@@ -1018,8 +1077,8 @@ export function ArchiveView({
                                 <span
                                   className={`px-1 py-0.5 rounded ${
                                     isFinished && m.finalResult === '2'
-                                      ? 'bg-emerald-50 text-emerald-800 font-bold ring-1 ring-emerald-300'
-                                      : 'text-slate-700'
+                                      ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 font-bold ring-1 ring-emerald-300 dark:ring-emerald-700'
+                                      : 'text-slate-700 dark:text-slate-300'
                                   }`}
                                 >
                                   {m.odd2 > 1 ? formatOdd(m.odd2) : '—'}
@@ -1032,18 +1091,20 @@ export function ArchiveView({
                               <span
                                 className={
                                   totalGoals !== null && totalGoals >= 3
-                                    ? 'text-emerald-700 font-bold'
-                                    : 'text-slate-600'
+                                    ? 'text-emerald-700 dark:text-emerald-400 font-bold'
+                                    : 'text-slate-600 dark:text-slate-400'
                                 }
                               >
                                 {m.over25 > 1 ? formatOdd(m.over25) : '—'}
                               </span>
-                              <span className="text-slate-300 mx-0.5">/</span>
+                              <span className="text-slate-300 dark:text-slate-600 mx-0.5">
+                                /
+                              </span>
                               <span
                                 className={
                                   totalGoals !== null && totalGoals <= 2
-                                    ? 'text-emerald-700 font-bold'
-                                    : 'text-slate-600'
+                                    ? 'text-emerald-700 dark:text-emerald-400 font-bold'
+                                    : 'text-slate-600 dark:text-slate-400'
                                 }
                               >
                                 {m.under25 > 1 ? formatOdd(m.under25) : '—'}
@@ -1051,27 +1112,27 @@ export function ArchiveView({
                             </td>
 
                             {/* Asian Handicap Open -> Close */}
-                            <td className="py-1.5 pl-2 pr-3 align-middle text-right whitespace-nowrap font-mono tabular-nums border-l border-slate-100">
+                            <td className="py-1.5 pl-2 pr-3 align-middle text-right whitespace-nowrap font-mono tabular-nums border-l border-slate-100 dark:border-slate-800/80">
                               {m.hasAsian ? (
                                 <div className="leading-tight">
                                   <div
                                     className={`text-[11px] ${
                                       m.ahLineShifted
                                         ? m.ahLineDelta < 0
-                                          ? 'text-emerald-700 font-bold'
-                                          : 'text-blue-700 font-bold'
-                                        : 'text-slate-800 font-semibold'
+                                          ? 'text-emerald-700 dark:text-emerald-400 font-bold'
+                                          : 'text-blue-700 dark:text-blue-400 font-bold'
+                                        : 'text-slate-800 dark:text-slate-200 font-semibold'
                                     }`}
                                   >
                                     {formatAsianLine(m.ahOpenLine)}→
                                     {formatAsianLine(m.ahCloseLine)}
                                   </div>
-                                  <div className="text-[10px] text-slate-400">
+                                  <div className="text-[10px] text-slate-400 dark:text-slate-500">
                                     {formatOdd(m.ahCloseHome)}·{formatOdd(m.ahCloseAway)}
                                   </div>
                                 </div>
                               ) : (
-                                <span className="text-slate-300">—</span>
+                                <span className="text-slate-300 dark:text-slate-600">—</span>
                               )}
                             </td>
                           </tr>

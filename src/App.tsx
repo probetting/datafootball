@@ -43,8 +43,34 @@ import {
 const FAVORITES_STORAGE_KEY = 'quotappg_favorites_v1';
 const PPG_MODE_STORAGE_KEY = 'quotappg_ppg_mode_v1';
 const SELECTED_LEAGUES_STORAGE_KEY = 'quotappg_selected_leagues_v1';
+const THEME_STORAGE_KEY = 'quotappg_theme_v1';
 
 export default function App() {
+  // Switchable Dark / Light theme state persisted in localStorage
+  const [isDark, setIsDark] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === 'dark') return true;
+      if (saved === 'light') return false;
+      return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [isDark]);
+
+  const handleToggleTheme = useCallback(() => {
+    setIsDark((prev) => !prev);
+  }, []);
+
   const [activeTab, setActiveTab] = useState<ViewTab>('today');
   const [dayOffset, setDayOffset] = useState<number>(0);
 
@@ -730,7 +756,10 @@ export default function App() {
   }, [fetchedAt]);
 
   return (
-    <div id="top" className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+    <div
+      id="top"
+      className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors"
+    >
       <TopBar
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
@@ -770,6 +799,8 @@ export default function App() {
             if (!authUser) return;
             await deleteArchivedDay(authUser.uid, dKey);
           }}
+          isDark={isDark}
+          onToggleTheme={handleToggleTheme}
         />
       ) : (
         <div className="flex-1 flex max-w-[1640px] w-full mx-auto">
@@ -791,58 +822,58 @@ export default function App() {
             {/* Compact Single-Line Context & KPI Strip */}
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
               <div className="flex flex-wrap items-baseline gap-1.5 min-w-0">
-                <h1 className="font-display text-sm sm:text-base font-bold tracking-tight text-slate-900">
+                <h1 className="font-display text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
                   {activeTab === 'favorites' ? 'Preferiti' : 'Partite del Giorno'}
                 </h1>
-                <span className="text-slate-300" aria-hidden="true">
+                <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
                   ·
                 </span>
-                <span className="text-slate-600 capitalize">
+                <span className="text-slate-600 dark:text-slate-400 capitalize">
                   {dateLabel || 'Caricamento...'}
                 </span>
                 {formattedUpdatedTime && (
                   <>
-                    <span className="text-slate-300" aria-hidden="true">
+                    <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
                       ·
                     </span>
-                    <span className="font-mono tabular-nums text-[11px] text-slate-400">
+                    <span className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
                       Agg. {formattedUpdatedTime}
                     </span>
                   </>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-slate-500">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                 <span>
                   <span className="font-sans">Match: </span>
-                  <strong className="text-slate-900">
+                  <strong className="text-slate-900 dark:text-slate-100">
                     {isLoading ? '—' : `${matchesInLeagueScope.length}/${matches.length}`}
                   </strong>
                 </span>
-                <span className="text-slate-300" aria-hidden="true">
+                <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
                   ·
                 </span>
                 <span>
                   <span className="font-sans">Shift AH: </span>
-                  <strong className="text-emerald-700">
+                  <strong className="text-emerald-700 dark:text-emerald-400">
                     {isLoading ? '—' : statsSummary.ahShiftCount}
                   </strong>
                 </span>
-                <span className="text-slate-300" aria-hidden="true">
+                <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
                   ·
                 </span>
                 <span>
                   <span className="font-sans">|Δ PPG|≥1: </span>
-                  <strong className="text-blue-700">
+                  <strong className="text-blue-700 dark:text-blue-400">
                     {isLoading ? '—' : statsSummary.strongDiffCount}
                   </strong>
                 </span>
-                <span className="text-slate-300" aria-hidden="true">
+                <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
                   ·
                 </span>
                 <span>
                   <span className="font-sans">Leghe: </span>
-                  <strong className="text-slate-800">
+                  <strong className="text-slate-800 dark:text-slate-200">
                     {statsSummary.activeLeaguesToday}
                   </strong>
                 </span>
@@ -854,8 +885,8 @@ export default function App() {
               <div
                 className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 border rounded-md text-xs ${
                   archiveBanner.type === 'success'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                    : 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
                 }`}
               >
                 <span>{archiveBanner.message}</span>
@@ -868,7 +899,7 @@ export default function App() {
                         setActiveTab('archive');
                         setArchiveBanner(null);
                       }}
-                      className="px-2.5 py-0.5 font-semibold bg-white border border-emerald-300 rounded hover:bg-emerald-100 cursor-pointer"
+                      className="px-2.5 py-0.5 font-semibold bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 rounded hover:bg-emerald-100 dark:hover:bg-slate-800 cursor-pointer"
                     >
                       Apri Archivio →
                     </button>
@@ -876,7 +907,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setArchiveBanner(null)}
-                    className="px-1.5 py-0.5 text-slate-500 hover:text-slate-800 cursor-pointer"
+                    className="px-1.5 py-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
                   >
                     Chiudi
                   </button>
@@ -886,19 +917,19 @@ export default function App() {
 
             {/* Error Banner */}
             {errorMessage && (
-              <div className="flex items-center justify-between gap-3 px-3 py-2 bg-rose-50 border border-rose-200 rounded-md text-xs text-rose-800">
+              <div className="flex items-center justify-between gap-3 px-3 py-2 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 rounded-md text-xs text-rose-800 dark:text-rose-200">
                 <span>{errorMessage}</span>
                 <button
                   type="button"
                   onClick={() => void loadMatches(dayOffset, true)}
-                  className="px-2.5 py-1 font-semibold bg-white border border-rose-300 rounded hover:bg-rose-100 cursor-pointer shrink-0"
+                  className="px-2.5 py-1 font-semibold bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 rounded hover:bg-rose-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                 >
                   Riprova
                 </button>
               </div>
             )}
 
-            {/* Compact Search + Collapsible "Filtri" Window + End-of-Day Archive */}
+            {/* Compact Search + Collapsible "Filtri" Window + End-of-Day Archive + Dark Mode Switch */}
             <MatchToolbar
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
@@ -928,6 +959,8 @@ export default function App() {
               isArchivingDay={isArchivingDay}
               archiveProgressText={archiveProgressText}
               onQuickExportCsv={() => void handleQuickExportCsv()}
+              isDark={isDark}
+              onToggleTheme={handleToggleTheme}
             />
 
             {/* Main Compact Analytical Grid */}
@@ -957,7 +990,7 @@ export default function App() {
             />
 
             {/* Quiet Footer */}
-            <footer className="pt-1 pb-4 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+            <footer className="pt-1 pb-4 text-[11px] text-slate-400 dark:text-slate-500 flex flex-wrap items-center justify-between gap-2">
               <span>
                 QuotaPPG · PPG Overall e U5 Casa/Away da Flashscore · Asian Apertura/Chiusura ScoreTrend · Archivio Cloud.
               </span>
