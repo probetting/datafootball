@@ -245,23 +245,28 @@ export async function hydrateMatchesBeforeArchive(
   onProgress?: (msg: string) => void
 ): Promise<MatchItem[]> {
   const cloneMap = new Map<string, MatchItem>(matches.map((m) => [m.id, { ...m }]));
-  const unhydratedIds = matches.filter((m) => !m.hydrated).map((m) => m.id);
+  const unhydratedItems = matches.filter((m) => !m.hydrated);
 
-  if (unhydratedIds.length === 0) {
+  if (unhydratedItems.length === 0) {
     return Array.from(cloneMap.values());
   }
 
-  const chunkSize = 25;
-  for (let i = 0; i < unhydratedIds.length; i += chunkSize) {
-    const slice = unhydratedIds.slice(i, i + chunkSize);
+  const chunkSize = 20;
+  for (let i = 0; i < unhydratedItems.length; i += chunkSize) {
+    const slice = unhydratedItems.slice(i, i + chunkSize);
+    const sliceIds = slice.map((m) => m.id);
     onProgress?.(
-      `Completamento PPG e quote (${Math.min(i + slice.length, unhydratedIds.length)}/${unhydratedIds.length})...`
+      `Completamento PPG e quote (${Math.min(i + slice.length, unhydratedItems.length)}/${unhydratedItems.length})...`
     );
     try {
       const res = await fetch('/api/matches/hydrate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ matchIds: slice, dayOffset }),
+        body: JSON.stringify({
+          matchIds: sliceIds,
+          items: slice,
+          dayOffset,
+        }),
       });
       if (res.ok) {
         const data: { matches?: MatchItem[] } = await res.json();

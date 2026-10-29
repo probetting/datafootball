@@ -531,23 +531,32 @@ export default function App() {
     if (activeTab === 'archive') return;
 
     const visibleSlice = filteredAndSortedMatches.slice(0, visibleLimit);
-    const neededIds: string[] = [];
+    const neededItems: MatchItem[] = [];
+    const seenIds = new Set<string>();
 
     if (selectedMatchId) {
       const sel = matches.find((m) => m.id === selectedMatchId);
       if (sel && !sel.hydrated && !inFlightHydrationRef.current.has(sel.id)) {
-        neededIds.push(sel.id);
+        neededItems.push(sel);
+        seenIds.add(sel.id);
       }
     }
 
     for (const m of visibleSlice) {
-      if (neededIds.length >= 24) break;
-      if (!m.hydrated && !inFlightHydrationRef.current.has(m.id)) {
-        neededIds.push(m.id);
+      if (neededItems.length >= 20) break;
+      if (
+        !m.hydrated &&
+        !seenIds.has(m.id) &&
+        !inFlightHydrationRef.current.has(m.id)
+      ) {
+        neededItems.push(m);
+        seenIds.add(m.id);
       }
     }
 
-    if (neededIds.length === 0) return;
+    if (neededItems.length === 0) return;
+
+    const neededIds = neededItems.map((m) => m.id);
 
     const timer = setTimeout(async () => {
       for (const id of neededIds) {
@@ -558,9 +567,18 @@ export default function App() {
         const res = await fetch('/api/matches/hydrate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ matchIds: neededIds, dayOffset }),
+          body: JSON.stringify({
+            matchIds: neededIds,
+            items: neededItems,
+            dayOffset,
+          }),
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          for (const id of neededIds) {
+            inFlightHydrationRef.current.delete(id);
+          }
+          return;
+        }
         const data: { matches?: MatchItem[] } = await res.json();
         if (!data.matches || data.matches.length === 0) return;
 
@@ -620,10 +638,12 @@ export default function App() {
       });
     } catch (error) {
       console.error('Archive error:', error);
-      const msg =
-        error instanceof Error && error.message.includes('Quota exceeded')
-          ? 'Quota giornaliera Firestore raggiunta. Riprova domani oppure usa il pulsante CSV.'
-          : error instanceof Error && error.message.includes('popup-closed-by-user')
+      const rawErr = error instanceof Error ? error.message : String(error);
+      const msg = rawErr.includes('Quota exceeded')
+        ? 'Quota giornaliera Firestore raggiunta. Riprova domani oppure usa il pulsante CSV.'
+        : rawErr.includes('unauthorized-domain')
+          ? `Dominio "${window.location.hostname}" non ancora autorizzato in Firebase Authentication → Impostazioni → Domini autorizzati.`
+          : rawErr.includes('popup-closed-by-user')
             ? 'Accesso Google annullato. Puoi comunque scaricare subito il file CSV.'
             : 'Impossibile completare il salvataggio Cloud in questo momento.';
       setArchiveBanner({ type: 'error', message: msg });
