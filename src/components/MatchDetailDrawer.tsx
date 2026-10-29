@@ -11,7 +11,6 @@ import {
   formatAsianLine,
   formatOdd,
   formatPPG,
-  formatSignedDiff,
   getAllMatchPPGs,
   getMatchPPGs,
 } from '../utils/analytics';
@@ -256,7 +255,7 @@ export function MatchDetailDrawer({
         <div className="flex-1 overflow-y-auto p-4 space-y-5">
           {/* Standings Rank (Pure Numbers) + All PPGs (Overall & U5 Casa / U5 Away) */}
           <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-slate-900">
-            <div className="grid grid-cols-4 divide-x divide-slate-200 dark:divide-slate-800 text-center">
+            <div className="grid grid-cols-3 divide-x divide-slate-200 dark:divide-slate-800 text-center">
               <div className="p-2.5">
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">
                   Pos. Casa
@@ -271,36 +270,6 @@ export function MatchDetailDrawer({
                 </div>
                 <div className="font-mono tabular-nums text-base font-bold text-slate-900 dark:text-slate-100">
                   {match.awayRank !== null ? match.awayRank : '—'}
-                </div>
-              </div>
-              <div className="p-2.5">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 mb-0.5">
-                  Δ Gen / Δ C-A
-                </div>
-                <div className="font-mono tabular-nums text-sm font-bold text-slate-900 dark:text-slate-100">
-                  <span
-                    className={
-                      allPPGs.overallDiff !== null && allPPGs.overallDiff > 0
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : allPPGs.overallDiff !== null && allPPGs.overallDiff < 0
-                          ? 'text-blue-700 dark:text-blue-400'
-                          : 'text-slate-700 dark:text-slate-300'
-                    }
-                  >
-                    {formatSignedDiff(allPPGs.overallDiff)}
-                  </span>
-                  <span className="text-slate-300 dark:text-slate-600 mx-1">/</span>
-                  <span
-                    className={
-                      allPPGs.splitDiff !== null && allPPGs.splitDiff > 0
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : allPPGs.splitDiff !== null && allPPGs.splitDiff < 0
-                          ? 'text-blue-700 dark:text-blue-400'
-                          : 'text-slate-700 dark:text-slate-300'
-                    }
-                  >
-                    {formatSignedDiff(allPPGs.splitDiff)}
-                  </span>
                 </div>
               </div>
               <div className="p-2.5">
@@ -423,13 +392,13 @@ export function MatchDetailDrawer({
                   )}
                 </div>
 
-                {/* Multi-Bookmaker ScoreTrend Comparison */}
+                {/* Multi-Bookmaker AsianTrend Comparison (Bet365 / Pinnacle / SBOBET) */}
                 {ah.bookmakers && ah.bookmakers.length > 1 && (
                   <div className="bg-white dark:bg-slate-900">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 dark:text-slate-500">
-                          <th className="py-1.5 pl-3 pr-2 font-medium">Bookmaker</th>
+                          <th className="py-1.5 pl-3 pr-2 font-medium">AsianTrend</th>
                           <th className="py-1.5 px-2 text-right font-medium">
                             Apertura (1 · 2)
                           </th>
@@ -440,47 +409,60 @@ export function MatchDetailDrawer({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 font-mono tabular-nums">
-                        {ah.bookmakers.map((bk) => (
-                          <tr
-                            key={bk.bookmaker}
-                            className="hover:bg-slate-50 dark:hover:bg-slate-800/60"
-                          >
-                            <td className="py-1.5 pl-3 pr-2 font-sans font-medium text-slate-700 dark:text-slate-300">
-                              {bk.bookmaker}
-                            </td>
-                            <td className="py-1.5 px-2 text-right text-slate-600 dark:text-slate-400">
-                              <span className="font-semibold text-slate-800 dark:text-slate-200">
-                                {formatAsianLine(bk.openLine)}
-                              </span>{' '}
-                              <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                                ({formatOdd(bk.openHome)}/{formatOdd(bk.openAway)})
-                              </span>
-                            </td>
-                            <td className="py-1.5 px-2 text-right text-slate-700 dark:text-slate-300">
-                              <span className="font-semibold text-slate-900 dark:text-slate-100">
-                                {formatAsianLine(bk.closeLine)}
-                              </span>{' '}
-                              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                                ({formatOdd(bk.closeHome)}/{formatOdd(bk.closeAway)})
-                              </span>
-                            </td>
-                            <td
-                              className={`py-1.5 pl-2 pr-3 text-right font-semibold ${
-                                !bk.lineShifted
-                                  ? 'text-slate-400 dark:text-slate-500'
-                                  : bk.lineDelta < 0
-                                    ? 'text-emerald-700 dark:text-emerald-400'
-                                    : 'text-blue-700 dark:text-blue-400'
-                              }`}
+                        {ah.bookmakers.map((bk) => {
+                          const isPinnacle = bk.bookmaker === 'Pinnacle';
+                          return (
+                            <tr
+                              key={bk.bookmaker}
+                              className={
+                                isPinnacle
+                                  ? 'bg-blue-50/55 dark:bg-blue-950/35'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                              }
                             >
-                              {!bk.lineShifted
-                                ? '0.00'
-                                : bk.lineDelta > 0
-                                  ? `+${bk.lineDelta.toFixed(2)}`
-                                  : bk.lineDelta.toFixed(2)}
-                            </td>
-                          </tr>
-                        ))}
+                              <td
+                                className={`py-1.5 pl-3 pr-2 font-sans ${
+                                  isPinnacle
+                                    ? 'font-bold text-blue-700 dark:text-blue-400'
+                                    : 'font-medium text-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                {bk.bookmaker}
+                              </td>
+                              <td className="py-1.5 px-2 text-right text-slate-600 dark:text-slate-400">
+                                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                  {formatAsianLine(bk.openLine)}
+                                </span>{' '}
+                                <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                                  ({formatOdd(bk.openHome)}/{formatOdd(bk.openAway)})
+                                </span>
+                              </td>
+                              <td className="py-1.5 px-2 text-right text-slate-700 dark:text-slate-300">
+                                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                  {formatAsianLine(bk.closeLine)}
+                                </span>{' '}
+                                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  ({formatOdd(bk.closeHome)}/{formatOdd(bk.closeAway)})
+                                </span>
+                              </td>
+                              <td
+                                className={`py-1.5 pl-2 pr-3 text-right font-semibold ${
+                                  !bk.lineShifted
+                                    ? 'text-slate-400 dark:text-slate-500'
+                                    : bk.lineDelta < 0
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : 'text-blue-700 dark:text-blue-400'
+                                }`}
+                              >
+                                {!bk.lineShifted
+                                  ? '0.00'
+                                  : bk.lineDelta > 0
+                                    ? `+${bk.lineDelta.toFixed(2)}`
+                                    : bk.lineDelta.toFixed(2)}
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -489,8 +471,8 @@ export function MatchDetailDrawer({
             ) : (
               <div className="py-4 text-center text-xs text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-800 rounded-lg">
                 {match.hydrated
-                  ? 'Quote Asian Handicap non disponibili per questo incontro.'
-                  : 'Recupero quote Asian Handicap in corso...'}
+                  ? 'Quote Asian Handicap Pinnacle non disponibili su AsianTrend per questo incontro.'
+                  : 'Recupero quote Asian Handicap Pinnacle da AsianTrend...'}
               </div>
             )}
           </section>

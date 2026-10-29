@@ -992,7 +992,7 @@ export default function App() {
             {/* Quiet Footer */}
             <footer className="pt-1 pb-4 text-[11px] text-slate-400 dark:text-slate-500 flex flex-wrap items-center justify-between gap-2">
               <span>
-                QuotaPPG · PPG Overall e U5 Casa/Away da Flashscore · Asian Apertura/Chiusura ScoreTrend · Archivio Cloud.
+                QuotaPPG · PPG Overall e U5 Casa/Away da Flashscore · Asian Handicap Pinnacle da AsianTrend · Archivio Cloud.
               </span>
               <span>Clicca su una partita per aprire la scheda completa con classifica e quote.</span>
             </footer>

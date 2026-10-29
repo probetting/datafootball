@@ -107,7 +107,10 @@ interface LeagueStandingsEntry {
 }
 
 interface ScoreTrendMatchEntry {
+  key: string;
   timestamp: number;
+  isWomen: boolean;
+  isYouthOrReserve: boolean;
   homeNorm: string;
   awayNorm: string;
   homeTokens: string[];
@@ -196,23 +199,60 @@ function makeLeagueKey(countryRaw: string, leagueName: string): string {
   return `${c}::${l}`;
 }
 
+function isWomenContext(text: string): boolean {
+  return /\(w\)|\(f\)|\bwomen\b|\bfemminile\b|\bladies\b/i.test(text);
+}
+
+function isYouthOrReserveContext(text: string): boolean {
+  return /\bu1[6789]\b|\bu2[0123]\b|\breserves?\b|\bprimavera\b|\byouth\b/i.test(text);
+}
+
 function normalizeTeamForMatching(name: string): string {
-  return name
+  const base = name
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/\(w\)|\(f\)|\bwomen\b|\bfemminile\b/g, ' women ')
+    .replace(/\batletico[-\s]+mg\b/g, ' atletico mineiro ')
+    .replace(/\bathletico[-\s]+pr\b/g, ' athletico paranaense ')
+    .replace(/\bath[-\s]+bilbao\b/g, ' athletic bilbao ')
     .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const stripped = base
     .replace(
-      /\b(fc|sc|ac|cf|cd|ud|sd|fk|sk|nk|bk|if|ik|afc|ssc|calcio|club|deportivo|sporting|atletico|athletic|real|scc|al)\b/g,
+      /\b(fc|sc|ac|cf|cd|ud|sd|fk|sk|nk|bk|if|ik|afc|ssc|calcio|club|deportivo|sporting|atletico|athletic|real|scc|al|ks|kf|cs|csd)\b/g,
       ' '
     )
     .replace(/\s+/g, ' ')
     .trim();
+
+  return stripped || base;
 }
 
 function getTeamTokens(norm: string): string[] {
   return norm.split(' ').filter((t) => t.length >= 2);
+}
+
+function consonantSkeleton(token: string): string {
+  return token[0] + token.slice(1).replace(/[aeiouy]/g, '');
+}
+
+function tokensCloseMatch(tA: string, tB: string): boolean {
+  if (tA === tB) return true;
+  if (tA.length >= 4 && tB.length >= 4) {
+    if (tA.startsWith(tB) || tB.startsWith(tA)) return true;
+    if (
+      Math.abs(tA.length - tB.length) <= 2 &&
+      tA[0] === tB[0] &&
+      consonantSkeleton(tA).length >= 3 &&
+      consonantSkeleton(tA) === consonantSkeleton(tB)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function teamSimilarity(
@@ -230,15 +270,7 @@ function teamSimilarity(
 
   let shared = 0;
   for (const tA of tokensA) {
-    if (
-      tokensB.some(
-        (tB) =>
-          tA === tB ||
-          (tA.length >= 4 &&
-            tB.length >= 4 &&
-            (tA.startsWith(tB) || tB.startsWith(tA)))
-      )
-    ) {
+    if (tokensB.some((tB) => tokensCloseMatch(tA, tB))) {
       shared++;
     }
   }
@@ -463,8 +495,57 @@ async function fetchFlashscoreFeedText(
 }
 
 // ============================================================================
-// ScoreTrend AsianOdds Connector (https://asianodds.scoretrend.net)
+// AsianTrend / ScoreTrend Connector — Pinnacle (Middle Row: Bet365 / Pinnacle / SBOBET)
 // ============================================================================
+function parseAsianBookieEntry(
+  bkData:
+    | {
+        handicap1_2start?: { home?: string; away?: string };
+        odds1_2start?: { home?: string; away?: string };
+        handicapEnd1_2?: { home?: string; away?: string };
+        oddsEnd1_2?: { home?: string; away?: string };
+      }
+    | undefined,
+  label: string
+): AsianBookmakerLine | null {
+  if (!bkData) return null;
+
+  const openLine = Number(bkData.handicap1_2start?.home);
+  const openHome = Number(bkData.odds1_2start?.home);
+  const openAway = Number(bkData.odds1_2start?.away);
+  const closeLine = Number(bkData.handicapEnd1_2?.home);
+  const closeHome = Number(bkData.oddsEnd1_2?.home);
+  const closeAway = Number(bkData.oddsEnd1_2?.away);
+
+  if (
+    !Number.isFinite(openLine) ||
+    !Number.isFinite(openHome) ||
+    !Number.isFinite(openAway) ||
+    !Number.isFinite(closeLine) ||
+    !Number.isFinite(closeHome) ||
+    !Number.isFinite(closeAway) ||
+    openHome <= 1 ||
+    openAway <= 1 ||
+    closeHome <= 1 ||
+    closeAway <= 1
+  ) {
+    return null;
+  }
+
+  const lineDelta = Number((closeLine - openLine).toFixed(2));
+  return {
+    bookmaker: label,
+    openLine: Number(openLine.toFixed(2)),
+    openHome: Number(openHome.toFixed(2)),
+    openAway: Number(openAway.toFixed(2)),
+    closeLine: Number(closeLine.toFixed(2)),
+    closeHome: Number(closeHome.toFixed(2)),
+    closeAway: Number(closeAway.toFixed(2)),
+    lineDelta,
+    lineShifted: Math.abs(lineDelta) >= 0.01,
+  };
+}
+
 async function fetchScoreTrendEntriesByDateStr(
   dateStr: string,
   forceRefresh = false
@@ -497,9 +578,11 @@ async function fetchScoreTrendEntriesByDateStr(
     if (!res.ok) return [];
 
     const rawList = (await res.json()) as Array<{
+      event_id?: string | number;
       time?: string | number;
       event_data?: {
         time?: string | number;
+        league?: { name?: string };
         home?: { name?: string };
         away?: { name?: string };
       };
@@ -517,6 +600,10 @@ async function fetchScoreTrendEntriesByDateStr(
     if (!Array.isArray(rawList)) return [];
 
     const parsedEntries: ScoreTrendMatchEntry[] = [];
+    // Exact 3-row visual order on AsianTrend (asianodds.scoretrend.net):
+    // 1. Bet365 (riga sopra)
+    // 2. Pinnacle (la riga nel mezzo — primary!)
+    // 3. SBOBET (riga sotto)
     const bookieOrder: Array<{ key: string; label: string }> = [
       { key: 'Bet365', label: 'Bet365' },
       { key: 'PinnacleSports', label: 'Pinnacle' },
@@ -526,76 +613,56 @@ async function fetchScoreTrendEntriesByDateStr(
     for (const item of rawList) {
       const homeName = item.event_data?.home?.name;
       const awayName = item.event_data?.away?.name;
+      const leagueName = item.event_data?.league?.name || '';
       const ts = Number(item.event_data?.time || item.time || 0);
       if (!homeName || !awayName || !ts || !item.data) continue;
 
+      // Strictly require Pinnacle (PinnacleSports — the middle row on AsianTrend)
+      const pinnacleLine = parseAsianBookieEntry(
+        item.data.PinnacleSports,
+        'Pinnacle'
+      );
+      if (!pinnacleLine) continue;
+
       const bookmakerLines: AsianBookmakerLine[] = [];
-
       for (const bk of bookieOrder) {
-        const bkData = item.data[bk.key];
-        if (!bkData) continue;
-
-        const openLine = Number(bkData.handicap1_2start?.home);
-        const openHome = Number(bkData.odds1_2start?.home);
-        const openAway = Number(bkData.odds1_2start?.away);
-        const closeLine = Number(bkData.handicapEnd1_2?.home);
-        const closeHome = Number(bkData.oddsEnd1_2?.home);
-        const closeAway = Number(bkData.oddsEnd1_2?.away);
-
-        if (
-          !Number.isFinite(openLine) ||
-          !Number.isFinite(openHome) ||
-          !Number.isFinite(openAway) ||
-          !Number.isFinite(closeLine) ||
-          !Number.isFinite(closeHome) ||
-          !Number.isFinite(closeAway) ||
-          openHome <= 1 ||
-          closeHome <= 1
-        ) {
-          continue;
+        const parsed =
+          bk.key === 'PinnacleSports'
+            ? pinnacleLine
+            : parseAsianBookieEntry(item.data[bk.key], bk.label);
+        if (parsed) {
+          bookmakerLines.push(parsed);
         }
-
-        const lineDelta = Number((closeLine - openLine).toFixed(2));
-        bookmakerLines.push({
-          bookmaker: bk.label,
-          openLine: Number(openLine.toFixed(2)),
-          openHome: Number(openHome.toFixed(2)),
-          openAway: Number(openAway.toFixed(2)),
-          closeLine: Number(closeLine.toFixed(2)),
-          closeHome: Number(closeHome.toFixed(2)),
-          closeAway: Number(closeAway.toFixed(2)),
-          lineDelta,
-          lineShifted: Math.abs(lineDelta) >= 0.01,
-        });
       }
 
-      if (bookmakerLines.length === 0) continue;
-
-      const primary = bookmakerLines[0];
       const invertedFavorite =
-        (primary.openLine < -0.01 && primary.closeLine > 0.01) ||
-        (primary.openLine > 0.01 && primary.closeLine < -0.01);
+        (pinnacleLine.openLine < -0.01 && pinnacleLine.closeLine > 0.01) ||
+        (pinnacleLine.openLine > 0.01 && pinnacleLine.closeLine < -0.01);
 
       const homeNorm = normalizeTeamForMatching(homeName);
       const awayNorm = normalizeTeamForMatching(awayName);
+      const contextStr = `${leagueName} ${homeName} ${awayName}`;
 
       parsedEntries.push({
+        key: item.event_id ? String(item.event_id) : `${ts}-${homeNorm}-${awayNorm}`,
         timestamp: ts,
+        isWomen: isWomenContext(contextStr),
+        isYouthOrReserve: isYouthOrReserveContext(contextStr),
         homeNorm,
         awayNorm,
         homeTokens: getTeamTokens(homeNorm),
         awayTokens: getTeamTokens(awayNorm),
         asianOdds: {
-          openLine: primary.openLine,
-          openHome: primary.openHome,
-          openAway: primary.openAway,
-          closeLine: primary.closeLine,
-          closeHome: primary.closeHome,
-          closeAway: primary.closeAway,
-          lineDelta: primary.lineDelta,
-          lineShifted: primary.lineShifted,
+          openLine: pinnacleLine.openLine,
+          openHome: pinnacleLine.openHome,
+          openAway: pinnacleLine.openAway,
+          closeLine: pinnacleLine.closeLine,
+          closeHome: pinnacleLine.closeHome,
+          closeAway: pinnacleLine.closeAway,
+          lineDelta: pinnacleLine.lineDelta,
+          lineShifted: pinnacleLine.lineShifted,
           invertedFavorite,
-          bookmaker: `${primary.bookmaker} (ScoreTrend)`,
+          bookmaker: 'Pinnacle (AsianTrend)',
           provider: 'scoretrend',
           bookmakers: bookmakerLines,
         },
@@ -605,29 +672,68 @@ async function fetchScoreTrendEntriesByDateStr(
     scoreTrendCache.set(dateStr, { fetchedAt: Date.now(), items: parsedEntries });
     return parsedEntries;
   } catch (err) {
-    console.error('ScoreTrend fetch warning:', err);
+    console.error('AsianTrend fetch warning:', err);
     return [];
   }
+}
+
+function shiftDateKeyByDays(dateKey: string, deltaDays: number): string {
+  const [y, m, d] = dateKey.split('-').map((n) => Number.parseInt(n, 10));
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + deltaDays));
+  const yyyy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yyyy}${mm}${dd}`;
+}
+
+async function fetchScoreTrendWindowByDateKey(
+  dateKey: string,
+  forceRefresh = false
+): Promise<ScoreTrendMatchEntry[]> {
+  const dateStrings = [
+    shiftDateKeyByDays(dateKey, -1),
+    dateKey.replace(/-/g, ''),
+    shiftDateKeyByDays(dateKey, 1),
+  ];
+
+  const lists = await Promise.all(
+    dateStrings.map((ds, idx) =>
+      // Force refresh only the target day if requested; adjacent days can use fresh cache
+      fetchScoreTrendEntriesByDateStr(ds, idx === 1 ? forceRefresh : false)
+    )
+  );
+
+  const merged = new Map<string, ScoreTrendMatchEntry>();
+  for (const list of lists) {
+    for (const item of list) {
+      merged.set(item.key, item);
+    }
+  }
+  return Array.from(merged.values());
 }
 
 async function fetchScoreTrendEntriesForDay(
   dayOffset: number,
   forceRefresh = false
 ): Promise<ScoreTrendMatchEntry[]> {
-  return fetchScoreTrendEntriesByDateStr(getScoreTrendDateString(dayOffset), forceRefresh);
+  return fetchScoreTrendWindowByDateKey(getDateKeyForOffset(dayOffset), forceRefresh);
 }
 
 function findScoreTrendAsianForTeamPair(
   homeTeam: string,
   awayTeam: string,
   kickoffTimestamp: number,
-  stEntries: ScoreTrendMatchEntry[]
+  stEntries: ScoreTrendMatchEntry[],
+  leagueName = ''
 ): AsianHandicapOdds | null {
   if (stEntries.length === 0) return null;
   const mHomeNorm = normalizeTeamForMatching(homeTeam);
   const mAwayNorm = normalizeTeamForMatching(awayTeam);
   const mHomeTokens = getTeamTokens(mHomeNorm);
   const mAwayTokens = getTeamTokens(mAwayNorm);
+  const ctx = `${leagueName} ${homeTeam} ${awayTeam}`;
+  const mIsWomen = isWomenContext(ctx);
+  const mIsYouth = isYouthOrReserveContext(ctx);
 
   let bestScore = 0;
   let bestEntry: ScoreTrendMatchEntry | null = null;
@@ -635,16 +741,21 @@ function findScoreTrendAsianForTeamPair(
   for (const st of stEntries) {
     const timeDiff = Math.abs(kickoffTimestamp - st.timestamp);
     if (timeDiff > 7200) continue;
+    if (st.isWomen !== mIsWomen || st.isYouthOrReserve !== mIsYouth) continue;
 
     const simHome = teamSimilarity(mHomeNorm, mHomeTokens, st.homeNorm, st.homeTokens);
     const simAway = teamSimilarity(mAwayNorm, mAwayTokens, st.awayNorm, st.awayTokens);
-    const exactTimeBonus = timeDiff === 0 ? 0.15 : timeDiff <= 900 ? 0.08 : 0;
+    const exactTimeBonus = timeDiff === 0 ? 0.15 : timeDiff <= 900 ? 0.1 : 0;
     const combined = (simHome + simAway) / 2 + exactTimeBonus;
 
     const qualifies =
       (simHome >= 0.5 && simAway >= 0.5) ||
-      (timeDiff === 0 &&
-        ((simHome >= 0.85 && simAway >= 0.25) || (simAway >= 0.85 && simHome >= 0.25)));
+      (timeDiff <= 900 &&
+        ((simHome >= 0.85 && simAway >= 0.25) ||
+          (simAway >= 0.85 && simHome >= 0.25))) ||
+      (timeDiff <= 900 &&
+        ((simHome === 1 && mHomeNorm.length >= 6) ||
+          (simAway === 1 && mAwayNorm.length >= 6)));
 
     if (qualifies && combined > bestScore) {
       bestScore = combined;
@@ -667,7 +778,8 @@ function attachScoreTrendToMatches(
       m.homeTeam,
       m.awayTeam,
       m.kickoffTimestamp,
-      stEntries
+      stEntries,
+      m.leagueName
     );
     if (found) {
       m.asianOdds = found;
@@ -1301,9 +1413,6 @@ function applyHydrationToMatch(match: MatchItem, payload: HydrationPayload): Mat
   match.awaySplit = payload.awaySplit;
   match.h2hMatches = payload.h2hMatches;
   match.odds = payload.odds;
-  if (!match.asianOdds && payload.fallbackAsianOdds) {
-    match.asianOdds = payload.fallbackAsianOdds;
-  }
   return match;
 }
 
@@ -1883,8 +1992,7 @@ export async function handleSyncResults(
       return;
     }
 
-    const dateStr = rawDateKey.replace(/-/g, '');
-    const stEntries = await fetchScoreTrendEntriesByDateStr(dateStr, true);
+    const stEntries = await fetchScoreTrendWindowByDateKey(rawDateKey, true);
     const synced: SyncedMatchPayload[] = [];
 
     await runConcurrentPool(items, 12, async (item) => {
@@ -1923,7 +2031,7 @@ export async function handleSyncResults(
         homeForm: formRes.homeOverall?.form.join('-') ?? '',
         awayForm: formRes.awayOverall?.form.join('-') ?? '',
         odds: oddsRes.odds,
-        asianOdds: stAsian || oddsRes.fallbackAsianOdds,
+        asianOdds: stAsian,
       });
     });
 

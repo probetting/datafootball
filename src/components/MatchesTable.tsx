@@ -423,9 +423,12 @@ export function MatchesTable({
                 </button>
               </th>
 
-              {/* Asian Handicap Open & Close */}
+              {/* Asian Handicap Open & Close — Pinnacle (AsianTrend) */}
               <th className="py-1.5 px-2 text-right w-21 border-l border-slate-200/80 dark:border-slate-800">
-                <span className="whitespace-nowrap" title="Asian Handicap Apertura">
+                <span
+                  className="whitespace-nowrap"
+                  title="Asian Handicap Apertura Pinnacle (AsianTrend)"
+                >
                   AH Ap.
                 </span>
               </th>
@@ -433,7 +436,7 @@ export function MatchesTable({
                 <button
                   type="button"
                   onClick={() => onSort('ahShift')}
-                  title="Ordina per variazione spread Asian Handicap"
+                  title="Ordina per variazione spread Asian Handicap Pinnacle (AsianTrend)"
                   className="group inline-flex items-center justify-end gap-0.5 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap ml-auto"
                 >
                   <span>AH Ch./Δ</span>
