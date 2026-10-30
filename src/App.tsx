@@ -445,6 +445,7 @@ export default function App() {
     let strongDiffCount = 0;
     let ahShiftCount = 0;
     let valueCount = 0;
+    let liveCount = 0;
     let favInDayCount = 0;
     const activeLeagueSet = new Set<string>();
 
@@ -454,6 +455,9 @@ export default function App() {
 
     for (const m of matchesInLeagueScope) {
       activeLeagueSet.add(m.leagueKey);
+      if (activeTab !== 'favorites' || favorites.has(m.id)) {
+        if (m.status === 'live') liveCount++;
+      }
       const { ppgDiff } = getMatchPPGs(m, ppgMode);
       if (ppgDiff !== null && Math.abs(ppgDiff) >= 1.0) strongDiffCount++;
       if (m.asianOdds?.lineShifted) ahShiftCount++;
@@ -464,10 +468,11 @@ export default function App() {
       strongDiffCount,
       ahShiftCount,
       valueCount,
+      liveCount,
       favInDayCount,
       activeLeaguesToday: activeLeagueSet.size,
     };
-  }, [matches, matchesInLeagueScope, ppgMode, favorites]);
+  }, [matches, matchesInLeagueScope, ppgMode, favorites, activeTab]);
 
   // Apply Search Bar + Analytical Filters + Sort
   const filteredAndSortedMatches = useMemo(() => {
@@ -991,6 +996,7 @@ export default function App() {
               onOddsFilterChange={setOddsFilter}
               statusFilter={statusFilter}
               onStatusFilterChange={setStatusFilter}
+              liveCount={statsSummary.liveCount}
               groupByLeague={groupByLeague}
               onGroupByLeagueChange={setGroupByLeague}
               activeLeaguesCount={statsSummary.activeLeaguesToday}

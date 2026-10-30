@@ -33,6 +33,7 @@ interface MatchToolbarProps {
   onOddsFilterChange: (val: OddsRangeFilter) => void;
   statusFilter: StatusFilter;
   onStatusFilterChange: (val: StatusFilter) => void;
+  liveCount: number;
   groupByLeague: boolean;
   onGroupByLeagueChange: (val: boolean) => void;
   activeLeaguesCount: number;
@@ -66,6 +67,7 @@ export function MatchToolbar({
   onOddsFilterChange,
   statusFilter,
   onStatusFilterChange,
+  liveCount,
   groupByLeague,
   onGroupByLeagueChange,
   activeLeaguesCount,
@@ -118,7 +120,9 @@ export function MatchToolbar({
     (onlyValueMatches ? 1 : 0) +
     (minDiff > 0 ? 1 : 0) +
     (oddsFilter !== 'all' ? 1 : 0) +
-    (statusFilter !== 'all' ? 1 : 0);
+    (statusFilter !== 'all' && statusFilter !== 'live' ? 1 : 0);
+
+  const isLiveFilterActive = statusFilter === 'live';
 
   const diffOptions: Array<{ value: number; label: string }> = [
     { value: 0, label: 'Tutti' },
@@ -137,7 +141,6 @@ export function MatchToolbar({
   const statusOptions: Array<{ value: StatusFilter; label: string }> = [
     { value: 'all', label: 'Tutte' },
     { value: 'scheduled', label: 'Da giocare' },
-    { value: 'live', label: 'Live' },
     { value: 'finished', label: 'Concluse' },
   ];
 
@@ -367,7 +370,7 @@ export function MatchToolbar({
                     <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                       Stato partita
                     </div>
-                    <div className="grid grid-cols-4 gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded">
+                    <div className="grid grid-cols-3 gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded">
                       {statusOptions.map((opt) => (
                         <button
                           key={opt.value}
@@ -412,6 +415,52 @@ export function MatchToolbar({
             </>
           )}
         </div>
+
+        {/* Quick Live Toggle Button Beside "Filtri" */}
+        <button
+          type="button"
+          aria-pressed={isLiveFilterActive}
+          onClick={() => onStatusFilterChange(isLiveFilterActive ? 'all' : 'live')}
+          title={
+            isLiveFilterActive
+              ? 'Mostra tutte le partite'
+              : 'Mostra solo le partite in corso (Live)'
+          }
+          className={`inline-flex items-center gap-1.5 px-2.5 h-8 text-xs font-semibold rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500/40 ${
+            isLiveFilterActive
+              ? 'bg-rose-600 dark:bg-rose-600 border-rose-600 dark:border-rose-500 text-white hover:bg-rose-700 dark:hover:bg-rose-500'
+              : liveCount > 0
+                ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-rose-300 dark:hover:border-rose-700 hover:bg-rose-50/60 dark:hover:bg-rose-950/30'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+          }`}
+        >
+          <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+            {liveCount > 0 && !isLiveFilterActive && (
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+            )}
+            <span
+              className={`relative inline-flex rounded-full h-2 w-2 ${
+                isLiveFilterActive
+                  ? 'bg-white'
+                  : liveCount > 0
+                    ? 'bg-rose-500'
+                    : 'bg-slate-300 dark:bg-slate-600'
+              }`}
+            />
+          </span>
+          <span>Live</span>
+          {(liveCount > 0 || isLiveFilterActive) && (
+            <span
+              className={`font-mono tabular-nums text-[11px] ${
+                isLiveFilterActive
+                  ? 'text-rose-100'
+                  : 'text-rose-600 dark:text-rose-400'
+              }`}
+            >
+              ({liveCount})
+            </span>
+          )}
+        </button>
 
         {hasActiveFilters && (
           <button
