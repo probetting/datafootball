@@ -393,7 +393,9 @@ export function MatchDetailDrawer({
                 </div>
 
                 {/* Multi-Bookmaker AsianTrend Comparison (Bet365 / Pinnacle / SBOBET) */}
-                {ah.bookmakers && ah.bookmakers.length > 1 && (
+                {ah.bookmakers &&
+                  (ah.bookmakers.length > 1 ||
+                    (ah.provider === 'scoretrend' && ah.bookmakers.length === 1)) && (
                   <div className="bg-white dark:bg-slate-900">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
@@ -410,19 +412,19 @@ export function MatchDetailDrawer({
                       </thead>
                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 font-mono tabular-nums">
                         {ah.bookmakers.map((bk) => {
-                          const isPinnacle = bk.bookmaker === 'Pinnacle';
+                          const isPrimary = ah.bookmaker?.startsWith(bk.bookmaker);
                           return (
                             <tr
                               key={bk.bookmaker}
                               className={
-                                isPinnacle
+                                isPrimary
                                   ? 'bg-blue-50/55 dark:bg-blue-950/35'
                                   : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
                               }
                             >
                               <td
                                 className={`py-1.5 pl-3 pr-2 font-sans ${
-                                  isPinnacle
+                                  isPrimary
                                     ? 'font-bold text-blue-700 dark:text-blue-400'
                                     : 'font-medium text-slate-700 dark:text-slate-300'
                                 }`}
@@ -471,8 +473,8 @@ export function MatchDetailDrawer({
             ) : (
               <div className="py-4 text-center text-xs text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-800 rounded-lg">
                 {match.hydrated
-                  ? 'Quote Asian Handicap Pinnacle non disponibili su AsianTrend per questo incontro.'
-                  : 'Recupero quote Asian Handicap Pinnacle da AsianTrend...'}
+                  ? 'Quote Asian Handicap non disponibili su AsianTrend per questo incontro.'
+                  : 'Recupero quote Asian Handicap da AsianTrend...'}
               </div>
             )}
           </section>

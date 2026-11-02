@@ -106,15 +106,24 @@ interface LeagueStandingsEntry {
   byTeamNorm: Map<string, number>;
 }
 
+interface NormalizedTeamInfo {
+  norm: string;
+  rawNorm: string;
+  tokens: string[];
+  rawTokens: string[];
+  isReserveOrYouth: boolean;
+}
+
 interface ScoreTrendMatchEntry {
   key: string;
   timestamp: number;
+  leagueRaw: string;
+  leagueNorm: string;
   isWomen: boolean;
-  isYouthOrReserve: boolean;
-  homeNorm: string;
-  awayNorm: string;
-  homeTokens: string[];
-  awayTokens: string[];
+  isDedicatedYouthLeague: boolean;
+  hasPinnacle: boolean;
+  home: NormalizedTeamInfo;
+  away: NormalizedTeamInfo;
   asianOdds: AsianHandicapOdds;
 }
 
@@ -200,39 +209,100 @@ function makeLeagueKey(countryRaw: string, leagueName: string): string {
 }
 
 function isWomenContext(text: string): boolean {
-  return /\(w\)|\(f\)|\bwomen\b|\bfemminile\b|\bladies\b/i.test(text);
+  return /\(w\)|\(f\)|\bwomen\b|\bfemminile\b|\bladies\b|\s+w$/i.test(text.trim());
 }
 
-function isYouthOrReserveContext(text: string): boolean {
-  return /\bu1[6789]\b|\bu2[0123]\b|\breserves?\b|\bprimavera\b|\byouth\b/i.test(text);
+function isDedicatedYouthOrReserveLeague(leagueText: string): boolean {
+  return /\bu1[6789]\b|\bu2[0123]\b|\breserves?\s+league\b|\bprimavera\b|\byouth\b|\bjunior/i.test(
+    leagueText
+  );
 }
 
-function normalizeTeamForMatching(name: string): string {
-  const base = name
+function analyzeTeamForMatching(
+  name: string,
+  leagueIsYouthOrReserve = false
+): NormalizedTeamInfo {
+  const preCleaned = name
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/\(w\)|\(f\)|\bwomen\b|\bfemminile\b/g, ' women ')
+    .trim()
+    .replace(/^m\.\s+/, 'maccabi ')
+    .replace(/^h\.\s+/, 'hapoel ')
+    .replace(/\bdyn\.?\b/g, ' dynamo ')
+    .replace(/\bdin\.?\b/g, ' dynamo ')
+    .replace(/\bkiev\b/g, ' kyiv ')
+    .replace(/\(w\)|\(f\)|\bwomen\b|\bfemminile\b|\bladies\b/g, ' ')
+    .replace(/\s+w$/g, ' ')
     .replace(/\batletico[-\s]+mg\b/g, ' atletico mineiro ')
     .replace(/\bathletico[-\s]+pr\b/g, ' athletico paranaense ')
-    .replace(/\bath[-\s]+bilbao\b/g, ' athletic bilbao ')
+    .replace(/\bathl?\.?[-\s]+bilbao\b/g, ' athletic bilbao ')
+    .replace(/\bpsv\s+eindhoven\b/g, ' psv ')
+    .replace(/\baz\s+alkmaar\b/g, ' az ')
+    .replace(/\bclub\s+nxt\b/g, ' club brugge ii ')
+    .replace(/\brsca\s+futures\b/g, ' anderlecht ii ')
+    .replace(/\bsl16\b/g, ' standard liege ii ')
+    .replace(/\bbilbao\s+athletic\b/g, ' athletic bilbao ii ')
+    .replace(/\bmilan\s+futuro\b/g, ' milan ii ')
+    .replace(/\butd\.?\b/g, ' united ')
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
-  const stripped = base
+  // Detect per-team B-squad / Reserve / Jong / Youth markers (e.g. "Jong Ajax" <-> "Ajax Reserves")
+  const teamHasReserveMarker =
+    /^jong\s+/.test(preCleaned) ||
+    /\b(reserves?|u1[6789]|u2[0123]|primavera|youth)\b/.test(preCleaned) ||
+    /\bnext\s+gen\b/.test(preCleaned) ||
+    /[a-z]{3,}\s+(ii|2)$/.test(preCleaned);
+
+  const isReserveOrYouth = leagueIsYouthOrReserve || teamHasReserveMarker;
+
+  const withoutReserveWords = preCleaned
+    .replace(/^jong\s+/, '')
+    .replace(/\b(reserves?|u1[6789]|u2[0123]|primavera|youth)\b/g, ' ')
+    .replace(/\bnext\s+gen\b/g, ' ')
+    .replace(/\s+(ii|2)$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const rawCore = withoutReserveWords || preCleaned;
+
+  // Strip pure club organizational affixes while preserving substantive names (e.g. "Athletic Club")
+  const strippedCore = rawCore
     .replace(
-      /\b(fc|sc|ac|cf|cd|ud|sd|fk|sk|nk|bk|if|ik|afc|ssc|calcio|club|deportivo|sporting|atletico|athletic|real|scc|al|ks|kf|cs|csd)\b/g,
+      /\b(fc|sc|ac|cf|cd|ud|sd|fk|sk|nk|bk|if|ik|afc|pfc|mfc|jk|fa|ssc|scc|calcio|ks|kf|cs|csd|vv|sv|bv|zfk|wfc|el|al|top|pec|ado|rkc|mvv)\b/g,
       ' '
     )
     .replace(/\s+/g, ' ')
     .trim();
 
-  return stripped || base;
+  const meaningfulCore = strippedCore
+    .replace(
+      /\b(mg|pr|rj|sp|rs|sc|ba|ce|pe|go|df|mt|ms|pa|am|rn|pb|se|pi|ma|es)\b/g,
+      ''
+    )
+    .trim();
+
+  const finalCore = meaningfulCore.length >= 3 ? strippedCore : rawCore;
+  const suffix = isReserveOrYouth ? ' ii' : '';
+  const norm = `${finalCore}${suffix}`.trim();
+  const rawNorm = `${rawCore}${suffix}`.trim();
+
+  const getToks = (s: string) =>
+    s.split(' ').filter((t) => t.length >= 2 && t !== 'ii');
+
+  return {
+    norm,
+    rawNorm,
+    tokens: getToks(finalCore),
+    rawTokens: getToks(rawCore),
+    isReserveOrYouth,
+  };
 }
 
-function getTeamTokens(norm: string): string[] {
-  return norm.split(' ').filter((t) => t.length >= 2);
+function normalizeTeamForMatching(name: string): string {
+  return analyzeTeamForMatching(name, false).norm;
 }
 
 function consonantSkeleton(token: string): string {
@@ -246,7 +316,7 @@ function tokensCloseMatch(tA: string, tB: string): boolean {
     if (
       Math.abs(tA.length - tB.length) <= 2 &&
       tA[0] === tB[0] &&
-      consonantSkeleton(tA).length >= 3 &&
+      consonantSkeleton(tA).length >= 2 &&
       consonantSkeleton(tA) === consonantSkeleton(tB)
     ) {
       return true;
@@ -255,7 +325,7 @@ function tokensCloseMatch(tA: string, tB: string): boolean {
   return false;
 }
 
-function teamSimilarity(
+function pairTokenSimilarity(
   normA: string,
   tokensA: string[],
   normB: string,
@@ -268,6 +338,16 @@ function teamSimilarity(
   }
   if (tokensA.length === 0 || tokensB.length === 0) return 0;
 
+  // Handle short 3-letter club acronyms matching full city-club names (e.g. "NAC" <-> "NAC Breda")
+  const [shorter, longer] =
+    tokensA.length <= tokensB.length ? [tokensA, tokensB] : [tokensB, tokensA];
+  if (
+    shorter.length >= 1 &&
+    shorter.every((s) => s.length >= 3 && longer.some((l) => l === s))
+  ) {
+    return 0.88;
+  }
+
   let shared = 0;
   for (const tA of tokensA) {
     if (tokensB.some((tB) => tokensCloseMatch(tA, tB))) {
@@ -275,6 +355,159 @@ function teamSimilarity(
     }
   }
   return shared / Math.max(tokensA.length, tokensB.length);
+}
+
+function teamInfoSimilarity(a: NormalizedTeamInfo, b: NormalizedTeamInfo): number {
+  const reservePenalty = a.isReserveOrYouth !== b.isReserveOrYouth ? 0.35 : 0;
+  const s1 = pairTokenSimilarity(a.norm, a.tokens, b.norm, b.tokens);
+  const s2 = pairTokenSimilarity(a.rawNorm, a.rawTokens, b.rawNorm, b.rawTokens);
+  return Math.max(0, Math.max(s1, s2) - reservePenalty);
+}
+
+const COUNTRY_ST_PREFIX_ALIASES: Record<string, string[]> = {
+  netherlands: ['netherlands', 'holland'],
+  england: ['england', 'baller league uk'],
+  italy: ['italy'],
+  spain: ['spain'],
+  germany: ['germany'],
+  france: ['france'],
+  portugal: ['portugal'],
+  belgium: ['belgium'],
+  turkey: ['turkey', 'turkiye'],
+  scotland: ['scotland'],
+  switzerland: ['switzerland'],
+  austria: ['austria'],
+  greece: ['greece'],
+  denmark: ['denmark'],
+  norway: ['norway'],
+  sweden: ['sweden'],
+  poland: ['poland'],
+  croatia: ['croatia'],
+  'czech republic': ['czechia', 'czech republic', 'czech'],
+  czechia: ['czechia', 'czech republic', 'czech'],
+  serbia: ['serbia'],
+  romania: ['romania'],
+  ukraine: ['ukraine'],
+  hungary: ['hungary'],
+  brazil: ['brazil'],
+  argentina: ['argentina'],
+  usa: ['usa', 'united states', 'mls'],
+  mexico: ['mexico'],
+  colombia: ['colombia'],
+  chile: ['chile'],
+  uruguay: ['uruguay'],
+  japan: ['japan'],
+  'south korea': ['south korea', 'korea republic'],
+  china: ['china'],
+  australia: ['australia'],
+  'saudi arabia': ['saudi arabia'],
+  egypt: ['egypt'],
+  morocco: ['morocco'],
+  'south africa': ['south africa'],
+  ireland: ['ireland', 'republic of ireland'],
+  'northern ireland': ['northern ireland'],
+  wales: ['wales'],
+  finland: ['finland'],
+  iceland: ['iceland'],
+  slovakia: ['slovakia'],
+  slovenia: ['slovenia'],
+  bulgaria: ['bulgaria'],
+  cyprus: ['cyprus'],
+  israel: ['israel'],
+  'north macedonia': ['north macedonia', 'macedonia'],
+  'ivory coast': ['ivory coast', 'cote d ivoire'],
+  'bosnia & herzegovina': ['bosnia'],
+  uae: ['uae', 'united arab emirates'],
+  estonia: ['estonia'],
+  uzbekistan: ['uzbekistan'],
+  russia: ['russia'],
+  peru: ['peru'],
+  ecuador: ['ecuador'],
+  bolivia: ['bolivia'],
+  paraguay: ['paraguay'],
+  venezuela: ['venezuela'],
+};
+
+const CONTINENTAL_UMBRELLAS = new Set([
+  'europe',
+  'world',
+  'south america',
+  'north & central america',
+  'asia',
+  'africa',
+  'australia & oceania',
+]);
+
+function normalizeLeagueText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\bkeuken\s+kampioen\s+divisie\b/g, 'eerste divisie')
+    .replace(/\blaliga\s*2\b|\blaliga\s+hypermotion\b/g, 'segunda division')
+    .replace(/\bliga\s+portugal\s*2\b/g, 'segunda liga')
+    .replace(/\bchallenger\s+pro\s+league\b/g, 'first division b')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function evaluateLeagueCountryCompatibility(
+  countryRaw: string,
+  fsLeagueName: string,
+  stLeagueNorm: string
+): { conflict: boolean; sameCountry: boolean; sameLeague: boolean } {
+  const cLower = countryRaw.trim().toLowerCase();
+  if (!cLower || !stLeagueNorm) {
+    return { conflict: false, sameCountry: false, sameLeague: false };
+  }
+
+  if (CONTINENTAL_UMBRELLAS.has(cLower)) {
+    const isEuroCup =
+      cLower === 'europe' &&
+      /\b(uefa|champions league|europa league|conference league|nations league|euro)\b/.test(
+        stLeagueNorm
+      );
+    return { conflict: false, sameCountry: isEuroCup, sameLeague: isEuroCup };
+  }
+
+  const aliases = COUNTRY_ST_PREFIX_ALIASES[cLower] || [
+    cLower.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim(),
+  ];
+
+  // Prevent "ireland" from matching "northern ireland"
+  if (cLower === 'ireland' && stLeagueNorm.startsWith('northern ireland')) {
+    return { conflict: true, sameCountry: false, sameLeague: false };
+  }
+
+  const matchesThisCountry = aliases.some(
+    (al) => al && (stLeagueNorm === al || stLeagueNorm.startsWith(`${al} `))
+  );
+
+  if (matchesThisCountry) {
+    const fsNorm = normalizeLeagueText(fsLeagueName.split(' - ')[0] || fsLeagueName);
+    const fsTokens = fsNorm
+      .split(' ')
+      .filter((t) => t.length >= 3 && t !== 'league' && t !== 'division');
+    const sameLeague =
+      (fsNorm.length >= 4 && stLeagueNorm.includes(fsNorm)) ||
+      (fsTokens.length > 0 && fsTokens.every((t) => stLeagueNorm.includes(t)));
+    return { conflict: false, sameCountry: true, sameLeague };
+  }
+
+  // Check if ScoreTrend's league explicitly belongs to a DIFFERENT known country
+  for (const [otherCountry, otherAliases] of Object.entries(COUNTRY_ST_PREFIX_ALIASES)) {
+    if (otherCountry === cLower) continue;
+    if (
+      otherAliases.some(
+        (al) => al && (stLeagueNorm === al || stLeagueNorm.startsWith(`${al} `))
+      )
+    ) {
+      return { conflict: true, sameCountry: false, sameLeague: false };
+    }
+  }
+
+  return { conflict: false, sameCountry: false, sameLeague: false };
 }
 
 function parseKvBlock(block: string): Record<string, string> {
@@ -700,52 +933,62 @@ async function fetchScoreTrendEntriesByDateStr(
       const ts = Number(item.event_data?.time || item.time || 0);
       if (!homeName || !awayName || !ts || !item.data) continue;
 
-      // Strictly require Pinnacle (PinnacleSports — the middle row on AsianTrend)
       const pinnacleLine = parseAsianBookieEntry(
         item.data.PinnacleSports,
         'Pinnacle'
       );
-      if (!pinnacleLine) continue;
+      const bet365Line = parseAsianBookieEntry(item.data.Bet365, 'Bet365');
+      const sbobetLine = parseAsianBookieEntry(item.data.SBOBET, 'SBOBET');
+
+      // Prefer Pinnacle (middle row on AsianTrend); fall back to SBOBET / Bet365 only if Pinnacle hasn't opened
+      const primaryLine = pinnacleLine || sbobetLine || bet365Line;
+      if (!primaryLine) continue;
 
       const bookmakerLines: AsianBookmakerLine[] = [];
       for (const bk of bookieOrder) {
         const parsed =
           bk.key === 'PinnacleSports'
             ? pinnacleLine
-            : parseAsianBookieEntry(item.data[bk.key], bk.label);
+            : bk.key === 'Bet365'
+              ? bet365Line
+              : sbobetLine;
         if (parsed) {
           bookmakerLines.push(parsed);
         }
       }
 
       const invertedFavorite =
-        (pinnacleLine.openLine < -0.01 && pinnacleLine.closeLine > 0.01) ||
-        (pinnacleLine.openLine > 0.01 && pinnacleLine.closeLine < -0.01);
+        (primaryLine.openLine < -0.01 && primaryLine.closeLine > 0.01) ||
+        (primaryLine.openLine > 0.01 && primaryLine.closeLine < -0.01);
 
-      const homeNorm = normalizeTeamForMatching(homeName);
-      const awayNorm = normalizeTeamForMatching(awayName);
+      const leagueYouth = isDedicatedYouthOrReserveLeague(leagueName);
+      const homeInfo = analyzeTeamForMatching(homeName, leagueYouth);
+      const awayInfo = analyzeTeamForMatching(awayName, leagueYouth);
       const contextStr = `${leagueName} ${homeName} ${awayName}`;
 
       parsedEntries.push({
-        key: item.event_id ? String(item.event_id) : `${ts}-${homeNorm}-${awayNorm}`,
+        key: item.event_id
+          ? String(item.event_id)
+          : `${ts}-${homeInfo.norm}-${awayInfo.norm}`,
         timestamp: ts,
+        leagueRaw: leagueName,
+        leagueNorm: normalizeLeagueText(leagueName),
         isWomen: isWomenContext(contextStr),
-        isYouthOrReserve: isYouthOrReserveContext(contextStr),
-        homeNorm,
-        awayNorm,
-        homeTokens: getTeamTokens(homeNorm),
-        awayTokens: getTeamTokens(awayNorm),
+        isDedicatedYouthLeague: leagueYouth,
+        hasPinnacle: Boolean(pinnacleLine),
+        home: homeInfo,
+        away: awayInfo,
         asianOdds: {
-          openLine: pinnacleLine.openLine,
-          openHome: pinnacleLine.openHome,
-          openAway: pinnacleLine.openAway,
-          closeLine: pinnacleLine.closeLine,
-          closeHome: pinnacleLine.closeHome,
-          closeAway: pinnacleLine.closeAway,
-          lineDelta: pinnacleLine.lineDelta,
-          lineShifted: pinnacleLine.lineShifted,
+          openLine: primaryLine.openLine,
+          openHome: primaryLine.openHome,
+          openAway: primaryLine.openAway,
+          closeLine: primaryLine.closeLine,
+          closeHome: primaryLine.closeHome,
+          closeAway: primaryLine.closeAway,
+          lineDelta: primaryLine.lineDelta,
+          lineShifted: primaryLine.lineShifted,
           invertedFavorite,
-          bookmaker: 'Pinnacle (AsianTrend)',
+          bookmaker: `${primaryLine.bookmaker} (AsianTrend)`,
           provider: 'scoretrend',
           bookmakers: bookmakerLines,
         },
@@ -781,7 +1024,6 @@ async function fetchScoreTrendWindowByDateKey(
 
   const lists = await Promise.all(
     dateStrings.map((ds, idx) =>
-      // Force refresh only the target day if requested; adjacent days can use fresh cache
       fetchScoreTrendEntriesByDateStr(ds, idx === 1 ? forceRefresh : false)
     )
   );
@@ -795,47 +1037,93 @@ async function fetchScoreTrendWindowByDateKey(
   return Array.from(merged.values());
 }
 
+function scoreMatchAgainstScoreTrendEntry(
+  homeInfo: NormalizedTeamInfo,
+  awayInfo: NormalizedTeamInfo,
+  mIsWomen: boolean,
+  mIsYouthLeague: boolean,
+  kickoffTimestamp: number,
+  countryRaw: string,
+  leagueName: string,
+  st: ScoreTrendMatchEntry
+): number {
+  const timeDiff = Math.abs(kickoffTimestamp - st.timestamp);
+  if (timeDiff > 7200) return 0;
+  if (st.isWomen !== mIsWomen) return 0;
+
+  // Prevent senior competition matches from matching dedicated youth/reserve league fixtures
+  const mBothYouth =
+    mIsYouthLeague || (homeInfo.isReserveOrYouth && awayInfo.isReserveOrYouth);
+  const stBothYouth =
+    st.isDedicatedYouthLeague ||
+    (st.home.isReserveOrYouth && st.away.isReserveOrYouth);
+  if (mBothYouth !== stBothYouth) return 0;
+
+  const leagueCompat = evaluateLeagueCountryCompatibility(
+    countryRaw,
+    leagueName,
+    st.leagueNorm
+  );
+  if (leagueCompat.conflict) return 0;
+
+  const simHome = teamInfoSimilarity(homeInfo, st.home);
+  const simAway = teamInfoSimilarity(awayInfo, st.away);
+  const exactTimeBonus = timeDiff === 0 ? 0.15 : timeDiff <= 900 ? 0.1 : 0;
+  const leagueBonus = leagueCompat.sameLeague
+    ? 0.16
+    : leagueCompat.sameCountry
+      ? 0.08
+      : 0;
+
+  const combined = (simHome + simAway) / 2 + exactTimeBonus + leagueBonus;
+
+  const qualifies =
+    (simHome >= 0.5 && simAway >= 0.5) ||
+    (timeDiff <= 900 &&
+      ((simHome >= 0.85 && simAway >= 0.25) ||
+        (simAway >= 0.85 && simHome >= 0.25))) ||
+    (timeDiff <= 900 &&
+      leagueCompat.sameLeague &&
+      ((simHome >= 0.85 && simAway >= 0.15) ||
+        (simAway >= 0.85 && simHome >= 0.15))) ||
+    (timeDiff <= 900 &&
+      ((simHome === 1 && homeInfo.norm.length >= 6) ||
+        (simAway === 1 && awayInfo.norm.length >= 6)));
+
+  return qualifies ? combined : 0;
+}
 
 function findScoreTrendAsianForTeamPair(
   homeTeam: string,
   awayTeam: string,
   kickoffTimestamp: number,
   stEntries: ScoreTrendMatchEntry[],
-  leagueName = ''
+  leagueName = '',
+  countryRaw = ''
 ): AsianHandicapOdds | null {
   if (stEntries.length === 0) return null;
-  const mHomeNorm = normalizeTeamForMatching(homeTeam);
-  const mAwayNorm = normalizeTeamForMatching(awayTeam);
-  const mHomeTokens = getTeamTokens(mHomeNorm);
-  const mAwayTokens = getTeamTokens(mAwayNorm);
-  const ctx = `${leagueName} ${homeTeam} ${awayTeam}`;
-  const mIsWomen = isWomenContext(ctx);
-  const mIsYouth = isYouthOrReserveContext(ctx);
+  const mIsYouthLeague = isDedicatedYouthOrReserveLeague(leagueName);
+  const homeInfo = analyzeTeamForMatching(homeTeam, mIsYouthLeague);
+  const awayInfo = analyzeTeamForMatching(awayTeam, mIsYouthLeague);
+  const mIsWomen =
+    isWomenContext(leagueName) || isWomenContext(homeTeam) || isWomenContext(awayTeam);
 
   let bestScore = 0;
   let bestEntry: ScoreTrendMatchEntry | null = null;
 
   for (const st of stEntries) {
-    const timeDiff = Math.abs(kickoffTimestamp - st.timestamp);
-    if (timeDiff > 7200) continue;
-    if (st.isWomen !== mIsWomen || st.isYouthOrReserve !== mIsYouth) continue;
-
-    const simHome = teamSimilarity(mHomeNorm, mHomeTokens, st.homeNorm, st.homeTokens);
-    const simAway = teamSimilarity(mAwayNorm, mAwayTokens, st.awayNorm, st.awayTokens);
-    const exactTimeBonus = timeDiff === 0 ? 0.15 : timeDiff <= 900 ? 0.1 : 0;
-    const combined = (simHome + simAway) / 2 + exactTimeBonus;
-
-    const qualifies =
-      (simHome >= 0.5 && simAway >= 0.5) ||
-      (timeDiff <= 900 &&
-        ((simHome >= 0.85 && simAway >= 0.25) ||
-          (simAway >= 0.85 && simHome >= 0.25))) ||
-      (timeDiff <= 900 &&
-        ((simHome === 1 && mHomeNorm.length >= 6) ||
-          (simAway === 1 && mAwayNorm.length >= 6)));
-
-    if (qualifies && combined > bestScore) {
-      bestScore = combined;
+    const score = scoreMatchAgainstScoreTrendEntry(
+      homeInfo,
+      awayInfo,
+      mIsWomen,
+      mIsYouthLeague,
+      kickoffTimestamp,
+      countryRaw,
+      leagueName,
+      st
+    );
+    if (score > bestScore) {
+      bestScore = score;
       bestEntry = st;
     }
   }
@@ -847,21 +1135,60 @@ function attachScoreTrendToMatches(
   matches: MatchItem[],
   stEntries: ScoreTrendMatchEntry[]
 ): number {
-  if (stEntries.length === 0) return 0;
+  if (stEntries.length === 0 || matches.length === 0) return 0;
+
+  // Build candidate pairs and assign greedily 1-to-1 by descending confidence score
+  const candidates: Array<{
+    matchIdx: number;
+    stKey: string;
+    asianOdds: AsianHandicapOdds;
+    score: number;
+  }> = [];
+
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i];
+    const mIsYouthLeague = isDedicatedYouthOrReserveLeague(m.leagueName);
+    const homeInfo = analyzeTeamForMatching(m.homeTeam, mIsYouthLeague);
+    const awayInfo = analyzeTeamForMatching(m.awayTeam, mIsYouthLeague);
+    const mIsWomen =
+      isWomenContext(m.leagueName) ||
+      isWomenContext(m.homeTeam) ||
+      isWomenContext(m.awayTeam);
+
+    for (const st of stEntries) {
+      const score = scoreMatchAgainstScoreTrendEntry(
+        homeInfo,
+        awayInfo,
+        mIsWomen,
+        mIsYouthLeague,
+        m.kickoffTimestamp,
+        m.countryRaw,
+        m.leagueName,
+        st
+      );
+      if (score > 0) {
+        candidates.push({
+          matchIdx: i,
+          stKey: st.key,
+          asianOdds: st.asianOdds,
+          score,
+        });
+      }
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score);
+
+  const assignedMatches = new Set<number>();
+  const usedStKeys = new Set<string>();
   let matchedCount = 0;
 
-  for (const m of matches) {
-    const found = findScoreTrendAsianForTeamPair(
-      m.homeTeam,
-      m.awayTeam,
-      m.kickoffTimestamp,
-      stEntries,
-      m.leagueName
-    );
-    if (found) {
-      m.asianOdds = found;
-      matchedCount++;
-    }
+  for (const c of candidates) {
+    if (assignedMatches.has(c.matchIdx) || usedStKeys.has(c.stKey)) continue;
+    matches[c.matchIdx].asianOdds = c.asianOdds;
+    assignedMatches.add(c.matchIdx);
+    usedStKeys.add(c.stKey);
+    matchedCount++;
   }
 
   return matchedCount;
