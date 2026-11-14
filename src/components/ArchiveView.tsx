@@ -4,7 +4,11 @@ import {
   Archive,
   Check,
   ChevronDown,
+  Copy,
   Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
   FileJson,
   Lock,
   LogIn,
@@ -18,6 +22,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { FIREBASE_PROJECT_ID } from '../lib/firebase';
 import type {
   ArchivedMatchRecord,
   DailyArchiveRecord,
@@ -61,6 +66,8 @@ interface ArchiveViewProps {
   onDeleteArchive: (dateKey: string) => Promise<void>;
   isDark: boolean;
   onToggleTheme: () => void;
+  hideResults?: boolean;
+  onToggleHideResults?: () => void;
 }
 
 type ArchiveStatusFilter = 'all' | 'finished' | 'pending' | 'ahShift';
@@ -87,6 +94,8 @@ export function ArchiveView({
   onDeleteArchive,
   isDark,
   onToggleTheme,
+  hideResults = false,
+  onToggleHideResults,
 }: ArchiveViewProps) {
   const [archivedMatches, setArchivedMatches] = useState<ArchivedMatchRecord[]>([]);
   const [isLoadingMatches, setIsLoadingMatches] = useState<boolean>(false);
@@ -103,6 +112,45 @@ export function ArchiveView({
   const [notesSavedToast, setNotesSavedToast] = useState<boolean>(false);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<{
+    message: string;
+    unauthorizedDomain?: string;
+  } | null>(null);
+  const [copiedDomain, setCopiedDomain] = useState<boolean>(false);
+
+  const handleSignInClick = async () => {
+    setAuthError(null);
+    setCopiedDomain(false);
+    setIsSigningIn(true);
+    try {
+      await onSignIn();
+    } catch (error) {
+      const rawErr = error instanceof Error ? error.message : String(error);
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      if (rawErr.includes('unauthorized-domain')) {
+        setAuthError({
+          message: `Il dominio "${host}" non è autorizzato in Firebase Authentication.`,
+          unauthorizedDomain: host,
+        });
+      } else if (rawErr.includes('popup-blocked')) {
+        setAuthError({
+          message:
+            'Il browser ha bloccato il popup di accesso Google. Consenti i popup per questo sito e riprova.',
+        });
+      } else if (rawErr.includes('popup-closed-by-user')) {
+        setAuthError({
+          message: 'Accesso Google annullato. Puoi comunque scaricare subito il file CSV.',
+        });
+      } else {
+        setAuthError({
+          message: 'Impossibile completare l’accesso con Google in questo momento.',
+        });
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
 
   useEffect(() => {
     if (!filtersOpen) return;
@@ -360,11 +408,16 @@ export function ArchiveView({
           <div className="flex flex-wrap items-center gap-2.5 pt-1">
             <button
               type="button"
-              onClick={() => void onSignIn()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 rounded-md transition-colors cursor-pointer"
+              disabled={isSigningIn}
+              onClick={() => void handleSignInClick()}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 rounded-md transition-colors cursor-pointer"
             >
               <LogIn className="w-3.5 h-3.5" />
-              <span>Accedi con Google per attivare l&apos;Archivio Cloud</span>
+              <span>
+                {isSigningIn
+                  ? 'Accesso Google in corso...'
+                  : 'Accedi con Google per attivare l’Archivio Cloud'}
+              </span>
             </button>
 
             {currentDayMatchesCount > 0 && (
@@ -378,6 +431,57 @@ export function ArchiveView({
               </button>
             )}
           </div>
+
+          {authError && (
+            <div className="p-3.5 rounded-md border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 text-xs text-rose-800 dark:text-rose-200 space-y-2">
+              <div className="font-semibold">{authError.message}</div>
+              {authError.unauthorizedDomain && (
+                <>
+                  <p className="text-[11px] text-rose-700 dark:text-rose-300 leading-relaxed">
+                    Per abilitare il login anche da questo indirizzo (es. Vercel o dominio personalizzato),
+                    apri Firebase Console → <strong>Authentication → Impostazioni → Domini autorizzati</strong> e
+                    aggiungi <code className="font-mono font-semibold px-1 py-0.2 bg-white/80 dark:bg-slate-900/80 rounded">{authError.unauthorizedDomain}</code>.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!authError.unauthorizedDomain) return;
+                        void navigator.clipboard
+                          ?.writeText(authError.unauthorizedDomain)
+                          .then(() => {
+                            setCopiedDomain(true);
+                            setTimeout(() => setCopiedDomain(false), 2000);
+                          });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 rounded hover:bg-rose-100 dark:hover:bg-slate-800 cursor-pointer"
+                    >
+                      {copiedDomain ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                          <span>Dominio copiato</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copia dominio ({authError.unauthorizedDomain})</span>
+                        </>
+                      )}
+                    </button>
+                    <a
+                      href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold bg-rose-700 text-white rounded hover:bg-rose-800 dark:bg-rose-600 dark:hover:bg-rose-500"
+                    >
+                      <span>Apri Domini autorizzati Firebase</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </main>
     );
@@ -606,6 +710,31 @@ export function ArchiveView({
                   </button>
                 )}
 
+                {onToggleHideResults && (
+                  <button
+                    type="button"
+                    aria-pressed={hideResults}
+                    onClick={onToggleHideResults}
+                    title={
+                      hideResults
+                        ? 'Mostra di nuovo risultati ed esiti finali'
+                        : 'Modalità Backtest: nascondi risultati ed esiti finali'
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 h-7 text-xs font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer ${
+                      hideResults
+                        ? 'bg-amber-600 dark:bg-amber-600 border-amber-600 dark:border-amber-500 text-white hover:bg-amber-700 dark:hover:bg-amber-500'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    {hideResults ? (
+                      <EyeOff className="w-3 h-3" />
+                    ) : (
+                      <Eye className="w-3 h-3" />
+                    )}
+                    <span>{hideResults ? 'Esiti nascosti' : 'Nascondi esiti'}</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={onToggleTheme}
@@ -631,55 +760,61 @@ export function ArchiveView({
             </div>
 
             {/* Compact Single-Row Post-Match KPI Bar */}
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs transition-colors">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
-                <span>
-                  <span className="font-sans text-slate-500 dark:text-slate-400">FT: </span>
-                  <strong className="text-slate-900 dark:text-slate-100">
-                    {postMatchStats.finishedTotal}/{archivedMatches.length}
-                  </strong>{' '}
-                  <span className="text-slate-400 dark:text-slate-500">
-                    (1:{postMatchStats.count1} · X:{postMatchStats.countX} · 2:
-                    {postMatchStats.count2}
-                    {postMatchStats.over25Pct !== null
-                      ? ` · O2.5:${postMatchStats.over25Pct}%`
-                      : ''}
-                    )
-                  </span>
-                </span>
-                <span className="text-slate-300 dark:text-slate-700">·</span>
-                <span>
-                  <span className="font-sans text-slate-500 dark:text-slate-400">
-                    Fav PPG (|Δ|≥0.8):{' '}
-                  </span>
-                  <strong className="text-blue-700 dark:text-blue-400">
-                    {postMatchStats.ppgFavWinPct !== null
-                      ? `${postMatchStats.ppgFavWinPct}% V (${postMatchStats.ppgFavUnbeatenPct}% 1X/X2)`
-                      : '—'}
-                  </strong>
-                </span>
-                <span className="text-slate-300 dark:text-slate-700">·</span>
-                <span>
-                  <span className="font-sans text-slate-500 dark:text-slate-400">
-                    Shift AH:{' '}
-                  </span>
-                  <strong className="text-emerald-700 dark:text-emerald-400">
-                    {postMatchStats.ahShiftWinPct !== null
-                      ? `${postMatchStats.ahShiftWinPct}% V`
-                      : '—'}
-                  </strong>
-                </span>
-                <span className="text-slate-300 dark:text-slate-700">·</span>
-                <span>
-                  <span className="font-sans text-slate-500 dark:text-slate-400">
-                    Quota Media V:{' '}
-                  </span>
-                  <strong className="text-slate-900 dark:text-slate-100">
-                    {postMatchStats.avgWinningOdd ?? '—'}
-                  </strong>
-                </span>
+            {hideResults ? (
+              <div className="bg-amber-50/70 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/70 rounded-md px-3 py-1.5 text-xs text-amber-900 dark:text-amber-200 transition-colors">
+                Modalità Backtest attiva: risultati finali, esiti 1X2 e indicatori post-match nascosti.
               </div>
-            </div>
+            ) : (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs transition-colors">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+                  <span>
+                    <span className="font-sans text-slate-500 dark:text-slate-400">FT: </span>
+                    <strong className="text-slate-900 dark:text-slate-100">
+                      {postMatchStats.finishedTotal}/{archivedMatches.length}
+                    </strong>{' '}
+                    <span className="text-slate-400 dark:text-slate-500">
+                      (1:{postMatchStats.count1} · X:{postMatchStats.countX} · 2:
+                      {postMatchStats.count2}
+                      {postMatchStats.over25Pct !== null
+                        ? ` · O2.5:${postMatchStats.over25Pct}%`
+                        : ''}
+                      )
+                    </span>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span>
+                    <span className="font-sans text-slate-500 dark:text-slate-400">
+                      Fav PPG (|Δ|≥0.8):{' '}
+                    </span>
+                    <strong className="text-blue-700 dark:text-blue-400">
+                      {postMatchStats.ppgFavWinPct !== null
+                        ? `${postMatchStats.ppgFavWinPct}% V (${postMatchStats.ppgFavUnbeatenPct}% 1X/X2)`
+                        : '—'}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span>
+                    <span className="font-sans text-slate-500 dark:text-slate-400">
+                      Shift AH:{' '}
+                    </span>
+                    <strong className="text-emerald-700 dark:text-emerald-400">
+                      {postMatchStats.ahShiftWinPct !== null
+                        ? `${postMatchStats.ahShiftWinPct}% V`
+                        : '—'}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span>
+                    <span className="font-sans text-slate-500 dark:text-slate-400">
+                      Quota Media V:{' '}
+                    </span>
+                    <strong className="text-slate-900 dark:text-slate-100">
+                      {postMatchStats.avgWinningOdd ?? '—'}
+                    </strong>
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Compact Toolbar: Search + Collapsible "Filtri" Window + Day Note */}
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md px-2.5 py-1.5 flex flex-wrap items-center gap-2 transition-colors">
@@ -982,7 +1117,7 @@ export function ArchiveView({
                               <div className="flex items-baseline gap-1 leading-snug">
                                 <span
                                   className={`truncate ${
-                                    m.finalResult === '1'
+                                    !hideResults && m.finalResult === '1'
                                       ? 'font-bold text-slate-950 dark:text-white'
                                       : 'font-medium text-slate-800 dark:text-slate-200'
                                   }`}
@@ -998,7 +1133,7 @@ export function ArchiveView({
                               <div className="flex items-baseline gap-1 leading-snug">
                                 <span
                                   className={`truncate ${
-                                    m.finalResult === '2'
+                                    !hideResults && m.finalResult === '2'
                                       ? 'font-bold text-slate-950 dark:text-white'
                                       : 'font-medium text-slate-700 dark:text-slate-300'
                                   }`}
@@ -1015,7 +1150,14 @@ export function ArchiveView({
 
                             {/* Final Score & Locked Outcome */}
                             <td className="py-1.5 px-1.5 align-middle text-center whitespace-nowrap">
-                              {isFinished ? (
+                              {hideResults ? (
+                                <span
+                                  className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500"
+                                  title="Esito nascosto (modalità Backtest)"
+                                >
+                                  ••
+                                </span>
+                              ) : isFinished ? (
                                 <div className="inline-flex items-center gap-1 font-mono tabular-nums text-xs font-bold text-slate-900 dark:text-slate-100">
                                   <span>
                                     {m.homeScore}-{m.awayScore}
@@ -1058,7 +1200,7 @@ export function ArchiveView({
                               <div className="inline-grid grid-cols-3 gap-1 text-[11px]">
                                 <span
                                   className={`px-1 py-0.5 rounded ${
-                                    isFinished && m.finalResult === '1'
+                                    !hideResults && isFinished && m.finalResult === '1'
                                       ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 font-bold ring-1 ring-emerald-300 dark:ring-emerald-700'
                                       : 'text-slate-700 dark:text-slate-300'
                                   }`}
@@ -1067,7 +1209,7 @@ export function ArchiveView({
                                 </span>
                                 <span
                                   className={`px-1 py-0.5 rounded ${
-                                    isFinished && m.finalResult === 'X'
+                                    !hideResults && isFinished && m.finalResult === 'X'
                                       ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 font-bold ring-1 ring-emerald-300 dark:ring-emerald-700'
                                       : 'text-slate-700 dark:text-slate-300'
                                   }`}
@@ -1076,7 +1218,7 @@ export function ArchiveView({
                                 </span>
                                 <span
                                   className={`px-1 py-0.5 rounded ${
-                                    isFinished && m.finalResult === '2'
+                                    !hideResults && isFinished && m.finalResult === '2'
                                       ? 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 font-bold ring-1 ring-emerald-300 dark:ring-emerald-700'
                                       : 'text-slate-700 dark:text-slate-300'
                                   }`}
@@ -1090,7 +1232,7 @@ export function ArchiveView({
                             <td className="py-1.5 px-1.5 align-middle text-center whitespace-nowrap font-mono tabular-nums text-[11px]">
                               <span
                                 className={
-                                  totalGoals !== null && totalGoals >= 3
+                                  !hideResults && totalGoals !== null && totalGoals >= 3
                                     ? 'text-emerald-700 dark:text-emerald-400 font-bold'
                                     : 'text-slate-600 dark:text-slate-400'
                                 }
@@ -1102,7 +1244,7 @@ export function ArchiveView({
                               </span>
                               <span
                                 className={
-                                  totalGoals !== null && totalGoals <= 2
+                                  !hideResults && totalGoals !== null && totalGoals <= 2
                                     ? 'text-emerald-700 dark:text-emerald-400 font-bold'
                                     : 'text-slate-600 dark:text-slate-400'
                                 }

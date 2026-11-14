@@ -35,6 +35,7 @@ interface MatchesTableProps {
   onShowAllLeaguesForSearch: () => void;
   visibleLimit: number;
   onLoadMore: () => void;
+  hideResults?: boolean;
 }
 
 function PPGValue({
@@ -196,6 +197,7 @@ export function MatchesTable({
   onShowAllLeaguesForSearch,
   visibleLimit,
   onLoadMore,
+  hideResults = false,
 }: MatchesTableProps) {
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) {
@@ -516,17 +518,17 @@ export function MatchesTable({
                       <div className="font-medium text-slate-900 dark:text-slate-100">
                         {match.kickoffTime}
                       </div>
-                      {match.status === 'live' && (
+                      {!hideResults && match.status === 'live' && (
                         <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
                           {match.statusDetail || 'Live'}
                         </div>
                       )}
-                      {match.status === 'finished' && (
+                      {!hideResults && match.status === 'finished' && (
                         <div className="text-[10px] text-slate-400 dark:text-slate-500">
                           FT
                         </div>
                       )}
-                      {match.status === 'postponed' && (
+                      {!hideResults && match.status === 'postponed' && (
                         <div className="text-[10px] text-amber-700 dark:text-amber-400">
                           Rinv.
                         </div>
@@ -552,28 +554,29 @@ export function MatchesTable({
                           </div>
                         </div>
 
-                        {(match.homeScore !== null || match.awayScore !== null) && (
-                          <div className="font-mono tabular-nums text-xs font-bold text-right shrink-0 leading-snug">
-                            <div
-                              className={
-                                match.status === 'live'
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : 'text-slate-900 dark:text-slate-100'
-                              }
-                            >
-                              {match.homeScore ?? 0}
+                        {!hideResults &&
+                          (match.homeScore !== null || match.awayScore !== null) && (
+                            <div className="font-mono tabular-nums text-xs font-bold text-right shrink-0 leading-snug">
+                              <div
+                                className={
+                                  match.status === 'live'
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-slate-900 dark:text-slate-100'
+                                }
+                              >
+                                {match.homeScore ?? 0}
+                              </div>
+                              <div
+                                className={
+                                  match.status === 'live'
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : 'text-slate-700 dark:text-slate-300'
+                                }
+                              >
+                                {match.awayScore ?? 0}
+                              </div>
                             </div>
-                            <div
-                              className={
-                                match.status === 'live'
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : 'text-slate-700 dark:text-slate-300'
-                              }
-                            >
-                              {match.awayScore ?? 0}
-                            </div>
-                          </div>
-                        )}
+                          )}
                       </div>
                     </td>
 

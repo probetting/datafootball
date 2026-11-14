@@ -346,10 +346,14 @@ export async function saveDailyArchiveToCloud(params: {
 
   const toCreate: Array<Omit<ArchivedMatchRecord, 'createdAtMs' | 'updatedAtMs'>> = [];
   const toUpdate: Array<Omit<ArchivedMatchRecord, 'createdAtMs' | 'updatedAtMs'>> = [];
+  const seenMatchIds = new Set<string>();
   let lockedFinishedSkipped = 0;
 
   for (const m of hydratedMatches) {
     const matchId = sanitizeId(m.id);
+    if (seenMatchIds.has(matchId)) continue;
+    seenMatchIds.add(matchId);
+
     const prev = existingMatchesMap.get(matchId);
     if (prev && prev.status === 'finished') {
       // Terminal state locked: preserve existing finalized record untouched
@@ -422,7 +426,7 @@ export async function saveDailyArchiveToCloud(params: {
     ...toUpdate.map((rec) => ({ mode: 'update' as const, rec })),
   ];
 
-  const batchSize = 40;
+  const batchSize = 10;
   for (let i = 0; i < operations.length; i += batchSize) {
     const slice = operations.slice(i, i + batchSize);
     onProgress?.(
@@ -634,7 +638,7 @@ export async function syncArchivedDayResults(params: {
   }
 
   const matchesPath = `users/${userUid}/archives/${archive.dateKey}/matches`;
-  const batchSize = 40;
+  const batchSize = 10;
   for (let i = 0; i < mutations.length; i += batchSize) {
     const slice = mutations.slice(i, i + batchSize);
     onProgress?.(
@@ -745,7 +749,7 @@ export async function deleteArchivedDay(userUid: string, dateKey: string): Promi
     handleFirestoreError(error, OperationType.LIST, matchesPath);
   }
 
-  const batchSize = 40;
+  const batchSize = 10;
   for (let i = 0; i < matchIds.length; i += batchSize) {
     const slice = matchIds.slice(i, i + batchSize);
     const batch = writeBatch(db);
@@ -838,7 +842,8 @@ function escapeCsvCell(raw: string): string {
 
 export function exportArchivedRecordsToCSV(
   dateKey: string,
-  records: Array<Omit<ArchivedMatchRecord, 'createdAtMs' | 'updatedAtMs'>>
+  records: Array<Omit<ArchivedMatchRecord, 'createdAtMs' | 'updatedAtMs'>>,
+  filenamePrefix = 'quotappg_archivio'
 ): void {
   const headers = [
     'Data',
@@ -945,7 +950,7 @@ export function exportArchivedRecordsToCSV(
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `quotappg_archivio_${dateKey}.csv`;
+  a.download = `${filenamePrefix}_${dateKey}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

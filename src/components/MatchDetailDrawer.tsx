@@ -21,6 +21,7 @@ interface MatchDetailDrawerProps {
   isFavorite: boolean;
   onToggleFavorite: (matchId: string) => void;
   onClose: () => void;
+  hideResults?: boolean;
 }
 
 function PastMatchesList({
@@ -124,6 +125,7 @@ export function MatchDetailDrawer({
   isFavorite,
   onToggleFavorite,
   onClose,
+  hideResults = false,
 }: MatchDetailDrawerProps) {
   const [drawerMode, setDrawerMode] = useState<PPGMode>(initialPPGMode);
 
@@ -215,11 +217,17 @@ export function MatchDetailDrawer({
                 </span>
               )}
             </h3>
-            {(match.homeScore !== null || match.awayScore !== null) && (
-              <p className="mt-0.5 font-mono tabular-nums text-xs font-bold text-slate-800 dark:text-slate-200">
-                Punteggio: {match.homeScore ?? 0} – {match.awayScore ?? 0}{' '}
-                {match.statusDetail ? `(${match.statusDetail})` : ''}
+            {hideResults ? (
+              <p className="mt-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                Modalità Backtest · Risultato nascosto
               </p>
+            ) : (
+              (match.homeScore !== null || match.awayScore !== null) && (
+                <p className="mt-0.5 font-mono tabular-nums text-xs font-bold text-slate-800 dark:text-slate-200">
+                  Punteggio: {match.homeScore ?? 0} – {match.awayScore ?? 0}{' '}
+                  {match.statusDetail ? `(${match.statusDetail})` : ''}
+                </p>
+              )
             )}
           </div>
 

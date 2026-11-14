@@ -10,7 +10,12 @@ import {
 import { MatchesTable } from './components/MatchesTable';
 import { MatchDetailDrawer } from './components/MatchDetailDrawer';
 import { ArchiveView } from './components/ArchiveView';
-import { signInWithGoogle, signOutGoogle, subscribeToAuth } from './lib/firebase';
+import {
+  FIREBASE_PROJECT_ID,
+  signInWithGoogle,
+  signOutGoogle,
+  subscribeToAuth,
+} from './lib/firebase';
 import {
   deleteArchivedDay,
   exportArchivedRecordsToCSV,
@@ -51,6 +56,7 @@ const FAVORITES_STORAGE_KEY = 'quotappg_favorites_v1';
 const PPG_MODE_STORAGE_KEY = 'quotappg_ppg_mode_v1';
 const SELECTED_LEAGUES_STORAGE_KEY = 'quotappg_selected_leagues_v1';
 const THEME_STORAGE_KEY = 'quotappg_theme_v1';
+const HIDE_RESULTS_STORAGE_KEY = 'quotappg_hide_results_v1';
 
 export default function App() {
   // Switchable Dark / Light theme state persisted in localStorage
@@ -76,6 +82,26 @@ export default function App() {
 
   const handleToggleTheme = useCallback(() => {
     setIsDark((prev) => !prev);
+  }, []);
+
+  const [hideResults, setHideResults] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(HIDE_RESULTS_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleHideResults = useCallback(() => {
+    setHideResults((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(HIDE_RESULTS_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
   }, []);
 
   const [activeTab, setActiveTab] = useState<ViewTab>('matches');
@@ -110,7 +136,9 @@ export default function App() {
     type: 'success' | 'error';
     message: string;
     savedDateKey?: string;
+    unauthorizedDomain?: string;
   } | null>(null);
+  const [copiedBannerDomain, setCopiedBannerDomain] = useState<boolean>(false);
 
   // Saved customizable checkbox league filter
   const [selectedLeagueKeys, setSelectedLeagueKeys] = useState<Set<string>>(() => {
@@ -710,14 +738,39 @@ export default function App() {
     } catch (error) {
       console.error('Archive error:', error);
       const rawErr = error instanceof Error ? error.message : String(error);
+      const isUnauthorizedDomain = rawErr.includes('unauthorized-domain');
+      const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
       const msg = rawErr.includes('Quota exceeded')
         ? 'Quota giornaliera Firestore raggiunta. Riprova domani oppure usa il pulsante CSV.'
-        : rawErr.includes('unauthorized-domain')
-          ? `Dominio "${window.location.hostname}" non ancora autorizzato in Firebase Authentication → Impostazioni → Domini autorizzati.`
-          : rawErr.includes('popup-closed-by-user')
-            ? 'Accesso Google annullato. Puoi comunque scaricare subito il file CSV.'
-            : 'Impossibile completare il salvataggio Cloud in questo momento.';
-      setArchiveBanner({ type: 'error', message: msg });
+        : isUnauthorizedDomain
+          ? `Dominio "${currentHost}" non autorizzato in Firebase Authentication (Impostazioni → Domini autorizzati).`
+          : rawErr.includes('popup-blocked')
+            ? 'Il browser ha bloccato il popup di accesso Google. Consenti i popup per questo sito e riprova.'
+            : rawErr.includes('popup-closed-by-user')
+              ? 'Accesso Google annullato. Puoi comunque scaricare subito il file CSV.'
+              : rawErr.includes('Missing or insufficient permissions') ||
+                  rawErr.includes('permission-denied')
+                ? (() => {
+                    let opDetail = '';
+                    try {
+                      const parsed = JSON.parse(rawErr) as { operationType?: string };
+                      if (parsed?.operationType) {
+                        opDetail = ` (${parsed.operationType})`;
+                      }
+                    } catch {
+                      // Ignore non-JSON error text
+                    }
+                    return `Permessi Firestore insufficienti${opDetail}. Ricarica la pagina o esci e rientra con Google, poi riprova.`;
+                  })()
+                : rawErr.includes('client is offline') || rawErr.includes('unavailable')
+                  ? 'Connessione a Cloud Firestore momentaneamente non disponibile. Riprova tra qualche secondo.'
+                  : 'Impossibile completare il salvataggio Cloud in questo momento.';
+      setCopiedBannerDomain(false);
+      setArchiveBanner({
+        type: 'error',
+        message: msg,
+        unauthorizedDomain: isUnauthorizedDomain ? currentHost : undefined,
+      });
     } finally {
       setIsArchivingDay(false);
       setArchiveProgressText(null);
@@ -743,6 +796,23 @@ export default function App() {
     );
     exportArchivedRecordsToCSV(dateKey || 'oggi', records);
   }, [filteredAndSortedMatches, dayOffset, dateKey]);
+
+  const handleExportFavoritesCsv = useCallback(async () => {
+    const favMatches = matches.filter((m) => favorites.has(m.id));
+    if (favMatches.length === 0) return;
+    const hydrated = await hydrateMatchesBeforeArchive(
+      favMatches.slice(0, 300),
+      dayOffset
+    );
+    const records = hydrated.map((m) =>
+      matchItemToArchivedRecord('local_export', dateKey || 'oggi', m)
+    );
+    exportArchivedRecordsToCSV(
+      dateKey || 'oggi',
+      records,
+      'quotappg_preferiti'
+    );
+  }, [matches, favorites, dayOffset, dateKey]);
 
   const handleSyncDayResults = useCallback(
     async (archive: DailyArchiveRecord, existingMatches: ArchivedMatchRecord[]) => {
@@ -850,6 +920,8 @@ export default function App() {
           }}
           isDark={isDark}
           onToggleTheme={handleToggleTheme}
+          hideResults={hideResults}
+          onToggleHideResults={handleToggleHideResults}
         />
       ) : (
         <div className="flex-1 flex max-w-[1640px] w-full mx-auto">
@@ -938,8 +1010,42 @@ export default function App() {
                     : 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
                 }`}
               >
-                <span>{archiveBanner.message}</span>
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="space-y-0.5 min-w-0">
+                  <div>{archiveBanner.message}</div>
+                  {archiveBanner.unauthorizedDomain && (
+                    <div className="text-[11px] text-rose-700 dark:text-rose-300">
+                      Aggiungi <code className="font-mono font-semibold px-1 py-0.2 bg-white/80 dark:bg-slate-900/80 rounded">{archiveBanner.unauthorizedDomain}</code> su Firebase Console → Authentication → Impostazioni → Domini autorizzati.
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {archiveBanner.unauthorizedDomain && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!archiveBanner.unauthorizedDomain) return;
+                          void navigator.clipboard
+                            ?.writeText(archiveBanner.unauthorizedDomain)
+                            .then(() => {
+                              setCopiedBannerDomain(true);
+                              setTimeout(() => setCopiedBannerDomain(false), 2000);
+                            });
+                        }}
+                        className="px-2.5 py-0.5 font-semibold bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 rounded hover:bg-rose-100 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        {copiedBannerDomain ? 'Copiato ✓' : 'Copia dominio'}
+                      </button>
+                      <a
+                        href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-0.5 font-semibold bg-rose-700 text-white rounded hover:bg-rose-800 dark:bg-rose-600 dark:hover:bg-rose-500"
+                      >
+                        Apri Firebase Auth →
+                      </a>
+                    </>
+                  )}
                   {archiveBanner.savedDateKey && (
                     <button
                       type="button"
@@ -1009,6 +1115,10 @@ export default function App() {
               isArchivingDay={isArchivingDay}
               archiveProgressText={archiveProgressText}
               onQuickExportCsv={() => void handleQuickExportCsv()}
+              favoritesInDayCount={statsSummary.favInDayCount}
+              onExportFavoritesCsv={() => void handleExportFavoritesCsv()}
+              hideResults={hideResults}
+              onToggleHideResults={handleToggleHideResults}
               isDark={isDark}
               onToggleTheme={handleToggleTheme}
             />
@@ -1037,6 +1147,7 @@ export default function App() {
               onShowAllLeaguesForSearch={() => setOnlyCheckedLeagues(false)}
               visibleLimit={visibleLimit}
               onLoadMore={() => setVisibleLimit((prev) => prev + 100)}
+              hideResults={hideResults}
             />
 
             {/* Quiet Footer */}
@@ -1057,6 +1168,7 @@ export default function App() {
         isFavorite={selectedMatch ? favorites.has(selectedMatch.id) : false}
         onToggleFavorite={handleToggleFavorite}
         onClose={() => setSelectedMatchId(null)}
+        hideResults={hideResults}
       />
     </div>
   );

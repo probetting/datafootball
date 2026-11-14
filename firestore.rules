@@ -13,7 +13,17 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        (
+          'firebase' in request.auth.token &&
+          'sign_in_provider' in request.auth.token.firebase &&
+          request.auth.token.firebase.sign_in_provider == 'google.com'
+        ) ||
+        (
+          'email_verified' in request.auth.token &&
+          request.auth.token.email_verified == true
+        )
+      );
     }
 
     function isVerifiedOwner(userId) {
@@ -51,12 +61,6 @@ service cloud.firestore {
 
     function existing() {
       return resource.data;
-    }
-
-    // Master Gate relational lookup for ArchivedMatch subcollection
-    function isParentArchiveOwner(userId, dateKey) {
-      return exists(/databases/$(database)/documents/users/$(userId)/archives/$(dateKey)) &&
-        get(/databases/$(database)/documents/users/$(userId)/archives/$(dateKey)).data.ownerId == request.auth.uid;
     }
 
     // Score-Outcome invariant helper for ArchivedMatch
@@ -277,7 +281,7 @@ service cloud.firestore {
       allow get: if isVerifiedOwner(userId) &&
         isValidId(userId) &&
         isValidDateKey(dateKey) &&
-        existing().ownerId == request.auth.uid;
+        (resource == null || existing().ownerId == request.auth.uid);
 
       allow list: if isVerifiedOwner(userId) &&
         existing().ownerId == request.auth.uid;
@@ -323,8 +327,7 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidDateKey(dateKey) &&
           isValidId(matchId) &&
-          existing().ownerId == request.auth.uid &&
-          isParentArchiveOwner(userId, dateKey);
+          (resource == null || existing().ownerId == request.auth.uid);
 
         allow list: if isVerifiedOwner(userId) &&
           existing().ownerId == request.auth.uid;
@@ -335,8 +338,7 @@ service cloud.firestore {
           isValidId(matchId) &&
           isValidArchivedMatch(incoming(), userId, dateKey, matchId) &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time &&
-          isParentArchiveOwner(userId, dateKey);
+          incoming().updatedAt == request.time;
 
         allow update: if isVerifiedOwner(userId) &&
           isValidId(userId) &&
@@ -387,15 +389,13 @@ service cloud.firestore {
             ]) ||
             // Action 2: Edit match note while still non-terminal
             incoming().diff(existing()).affectedKeys().hasOnly(['userNote', 'updatedAt'])
-          ) &&
-          isParentArchiveOwner(userId, dateKey);
+          );
 
         allow delete: if isVerifiedOwner(userId) &&
           isValidId(userId) &&
           isValidDateKey(dateKey) &&
           isValidId(matchId) &&
-          existing().ownerId == request.auth.uid &&
-          isParentArchiveOwner(userId, dateKey);
+          existing().ownerId == request.auth.uid;
       }
     }
   }

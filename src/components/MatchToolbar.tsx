@@ -3,11 +3,14 @@ import {
   Archive,
   ChevronDown,
   Download,
+  Eye,
+  EyeOff,
   ListFilter,
   Moon,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Star,
   Sun,
   X,
 } from 'lucide-react';
@@ -46,6 +49,10 @@ interface MatchToolbarProps {
   isArchivingDay: boolean;
   archiveProgressText: string | null;
   onQuickExportCsv: () => void;
+  favoritesInDayCount: number;
+  onExportFavoritesCsv: () => void;
+  hideResults: boolean;
+  onToggleHideResults: () => void;
   isDark: boolean;
   onToggleTheme: () => void;
 }
@@ -80,6 +87,10 @@ export function MatchToolbar({
   isArchivingDay,
   archiveProgressText,
   onQuickExportCsv,
+  favoritesInDayCount,
+  onExportFavoritesCsv,
+  hideResults,
+  onToggleHideResults,
   isDark,
   onToggleTheme,
 }: MatchToolbarProps) {
@@ -462,6 +473,30 @@ export function MatchToolbar({
           )}
         </button>
 
+        {/* Backtest Mode: Hide Match Results Toggle */}
+        <button
+          type="button"
+          aria-pressed={hideResults}
+          onClick={onToggleHideResults}
+          title={
+            hideResults
+              ? 'Mostra di nuovo risultati e punteggi del giorno'
+              : 'Modalità Backtest: nascondi risultati e punteggi del giorno'
+          }
+          className={`inline-flex items-center gap-1.5 px-2.5 h-8 text-xs font-semibold rounded border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            hideResults
+              ? 'bg-amber-600 dark:bg-amber-600 border-amber-600 dark:border-amber-500 text-white hover:bg-amber-700 dark:hover:bg-amber-500'
+              : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+          }`}
+        >
+          {hideResults ? (
+            <EyeOff className="w-3.5 h-3.5" />
+          ) : (
+            <Eye className="w-3.5 h-3.5" />
+          )}
+          <span>{hideResults ? 'Esiti nascosti' : 'Nascondi esiti'}</span>
+        </button>
+
         {hasActiveFilters && (
           <button
             type="button"
@@ -474,7 +509,7 @@ export function MatchToolbar({
           </button>
         )}
 
-        {/* Right Side: Match Counter, Archive, CSV & Dark Mode Switch */}
+        {/* Right Side: Match Counter, Archive, CSV (All & Favorites) & Dark Mode Switch */}
         <div className="flex items-center gap-1.5 ml-auto shrink-0">
           <span className="hidden md:inline font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 mr-1 whitespace-nowrap">
             {shownCount}/{totalInActiveLeagues}
@@ -504,6 +539,28 @@ export function MatchToolbar({
           >
             <Download className="w-3.5 h-3.5" />
             <span>CSV</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={favoritesInDayCount === 0}
+            onClick={onExportFavoritesCsv}
+            title={
+              favoritesInDayCount > 0
+                ? `Scarica CSV solo dei match preferiti (${favoritesInDayCount})`
+                : 'Segna almeno un match con la stella (★) per scaricare il CSV dei preferiti'
+            }
+            className={`inline-flex items-center gap-1 px-2.5 h-8 text-xs font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+              favoritesInDayCount > 0
+                ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60'
+                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <Star
+              className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400"
+              fill={favoritesInDayCount > 0 ? 'currentColor' : 'none'}
+            />
+            <span>CSV ({favoritesInDayCount})</span>
           </button>
 
           <button
