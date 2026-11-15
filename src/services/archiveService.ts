@@ -243,7 +243,8 @@ function computeArchiveSummaryCounts(
 export async function hydrateMatchesBeforeArchive(
   matches: MatchItem[],
   dayOffset: number,
-  onProgress?: (msg: string) => void
+  onProgress?: (msg: string) => void,
+  dateKey?: string
 ): Promise<MatchItem[]> {
   const cloneMap = new Map<string, MatchItem>(matches.map((m) => [m.id, { ...m }]));
   const unhydratedItems = matches.filter((m) => !m.hydrated);
@@ -268,6 +269,7 @@ export async function hydrateMatchesBeforeArchive(
           body: JSON.stringify({
             matchIds: sliceIds,
             items: slice,
+            dateKey,
             dayOffset,
           }),
         },
@@ -301,7 +303,8 @@ export async function saveDailyArchiveToCloud(params: {
   const hydratedMatches = await hydrateMatchesBeforeArchive(
     cappedMatches,
     dayOffset,
-    onProgress
+    onProgress,
+    dateKey
   );
 
   onProgress?.('Verifica archivio giornaliero su Cloud...');
@@ -365,6 +368,16 @@ export async function saveDailyArchiveToCloud(params: {
       m,
       prev?.userNote ?? ''
     );
+    if (prev && mapped.status === 'finished') {
+      if ((prev.homeRank ?? -1) > 0) mapped.homeRank = prev.homeRank;
+      if ((prev.awayRank ?? -1) > 0) mapped.awayRank = prev.awayRank;
+      if (prev.homeOverallPPG >= 0) mapped.homeOverallPPG = prev.homeOverallPPG;
+      if (prev.awayOverallPPG >= 0) mapped.awayOverallPPG = prev.awayOverallPPG;
+      if (prev.homeSplitPPG >= 0) mapped.homeSplitPPG = prev.homeSplitPPG;
+      if (prev.awaySplitPPG >= 0) mapped.awaySplitPPG = prev.awaySplitPPG;
+      if (prev.homeForm) mapped.homeForm = prev.homeForm;
+      if (prev.awayForm) mapped.awayForm = prev.awayForm;
+    }
     mergedForSummary.set(matchId, mapped);
 
     if (!prev) {
@@ -580,35 +593,57 @@ export async function syncArchivedDayResults(params: {
     const merged: Omit<ArchivedMatchRecord, 'createdAtMs' | 'updatedAtMs'> = {
       ...base,
       homeRank:
-        synced.homeRank !== null
-          ? clampInt(synced.homeRank, 1, 200, prev.homeRank ?? -1)
-          : (prev.homeRank ?? -1),
+        (prev.homeRank ?? -1) > 0
+          ? prev.homeRank!
+          : synced.homeRank !== null
+            ? clampInt(synced.homeRank, 1, 200, prev.homeRank ?? -1)
+            : (prev.homeRank ?? -1),
       awayRank:
-        synced.awayRank !== null
-          ? clampInt(synced.awayRank, 1, 200, prev.awayRank ?? -1)
-          : (prev.awayRank ?? -1),
+        (prev.awayRank ?? -1) > 0
+          ? prev.awayRank!
+          : synced.awayRank !== null
+            ? clampInt(synced.awayRank, 1, 200, prev.awayRank ?? -1)
+            : (prev.awayRank ?? -1),
       status: outcome.status,
       homeScore: outcome.homeScore,
       awayScore: outcome.awayScore,
       finalResult: outcome.finalResult,
       homeOverallPPG:
-        synced.homeOverallPPG !== null
-          ? clampNum(synced.homeOverallPPG, 0, 3, prev.homeOverallPPG)
-          : prev.homeOverallPPG,
+        prev.homeOverallPPG >= 0
+          ? prev.homeOverallPPG
+          : synced.homeOverallPPG !== null
+            ? clampNum(synced.homeOverallPPG, 0, 3, prev.homeOverallPPG)
+            : prev.homeOverallPPG,
       awayOverallPPG:
-        synced.awayOverallPPG !== null
-          ? clampNum(synced.awayOverallPPG, 0, 3, prev.awayOverallPPG)
-          : prev.awayOverallPPG,
+        prev.awayOverallPPG >= 0
+          ? prev.awayOverallPPG
+          : synced.awayOverallPPG !== null
+            ? clampNum(synced.awayOverallPPG, 0, 3, prev.awayOverallPPG)
+            : prev.awayOverallPPG,
       homeSplitPPG:
-        synced.homeSplitPPG !== null
-          ? clampNum(synced.homeSplitPPG, 0, 3, prev.homeSplitPPG)
-          : prev.homeSplitPPG,
+        prev.homeSplitPPG >= 0
+          ? prev.homeSplitPPG
+          : synced.homeSplitPPG !== null
+            ? clampNum(synced.homeSplitPPG, 0, 3, prev.homeSplitPPG)
+            : prev.homeSplitPPG,
       awaySplitPPG:
-        synced.awaySplitPPG !== null
-          ? clampNum(synced.awaySplitPPG, 0, 3, prev.awaySplitPPG)
-          : prev.awaySplitPPG,
-      homeForm: synced.homeForm ? clampString(synced.homeForm, 16, prev.homeForm) : prev.homeForm,
-      awayForm: synced.awayForm ? clampString(synced.awayForm, 16, prev.awayForm) : prev.awayForm,
+        prev.awaySplitPPG >= 0
+          ? prev.awaySplitPPG
+          : synced.awaySplitPPG !== null
+            ? clampNum(synced.awaySplitPPG, 0, 3, prev.awaySplitPPG)
+            : prev.awaySplitPPG,
+      homeForm:
+        prev.homeForm
+          ? prev.homeForm
+          : synced.homeForm
+            ? clampString(synced.homeForm, 16, prev.homeForm)
+            : prev.homeForm,
+      awayForm:
+        prev.awayForm
+          ? prev.awayForm
+          : synced.awayForm
+            ? clampString(synced.awayForm, 16, prev.awayForm)
+            : prev.awayForm,
       odd1: synced.odds?.odd1 ? clampNum(synced.odds.odd1, 1.01, 1000, prev.odd1) : prev.odd1,
       oddX: synced.odds?.oddX ? clampNum(synced.odds.oddX, 1.01, 1000, prev.oddX) : prev.oddX,
       odd2: synced.odds?.odd2 ? clampNum(synced.odds.odd2, 1.01, 1000, prev.odd2) : prev.odd2,

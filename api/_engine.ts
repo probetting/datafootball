@@ -136,10 +136,20 @@ interface DailyCacheEntry {
   matches: MatchItem[];
 }
 
+interface DailyPreMatchSnapshot {
+  homeRank: number | null;
+  awayRank: number | null;
+  homeOverall: TeamFormSummary | null;
+  awayOverall: TeamFormSummary | null;
+  homeSplit: TeamFormSummary | null;
+  awaySplit: TeamFormSummary | null;
+}
+
 const hydrationCache = new Map<string, HydrationPayload>();
 const leagueStandingsCache = new Map<string, LeagueStandingsEntry>();
 const leagueStandingsInFlight = new Map<string, Promise<LeagueStandingsEntry>>();
 const dailyCache = new Map<string, DailyCacheEntry>();
+const dailyPreMatchSnapshot = new Map<string, Map<string, DailyPreMatchSnapshot>>();
 const scoreTrendCache = new Map<
   string,
   { fetchedAt: number; items: ScoreTrendMatchEntry[] }
@@ -148,6 +158,79 @@ const scoreTrendCache = new Map<
 const HYDRATION_TTL_MS = 20 * 60 * 1000;
 const STANDINGS_TTL_MS = 30 * 60 * 1000;
 const DAILY_TTL_MS = 4 * 60 * 1000;
+
+function getOrResetTodayPreMatchMap(dateKey: string): Map<string, DailyPreMatchSnapshot> | null {
+  const todayKey = getTodayDateKeyRome();
+  for (const key of dailyPreMatchSnapshot.keys()) {
+    if (key !== todayKey) {
+      dailyPreMatchSnapshot.delete(key);
+    }
+  }
+  if (dateKey !== todayKey) {
+    return null;
+  }
+  let map = dailyPreMatchSnapshot.get(todayKey);
+  if (!map) {
+    map = new Map<string, DailyPreMatchSnapshot>();
+    dailyPreMatchSnapshot.set(todayKey, map);
+  }
+  return map;
+}
+
+function hasAnyPpgOrRank(data: {
+  homeRank: number | null;
+  awayRank: number | null;
+  homeOverall: TeamFormSummary | null;
+  awayOverall: TeamFormSummary | null;
+  homeSplit: TeamFormSummary | null;
+  awaySplit: TeamFormSummary | null;
+}): boolean {
+  return (
+    data.homeOverall !== null ||
+    data.awayOverall !== null ||
+    data.homeSplit !== null ||
+    data.awaySplit !== null ||
+    data.homeRank !== null ||
+    data.awayRank !== null
+  );
+}
+
+function recordPreMatchSnapshotForMatch(
+  dateKey: string,
+  match: MatchItem,
+  data: DailyPreMatchSnapshot
+): void {
+  if (match.status === 'finished' || !hasAnyPpgOrRank(data)) return;
+  const map = getOrResetTodayPreMatchMap(dateKey);
+  if (!map) return;
+  map.set(match.id, {
+    homeRank: data.homeRank,
+    awayRank: data.awayRank,
+    homeOverall: data.homeOverall,
+    awayOverall: data.awayOverall,
+    homeSplit: data.homeSplit,
+    awaySplit: data.awaySplit,
+  });
+}
+
+function applyPreMatchSnapshotIfFinished(
+  dateKey: string,
+  match: MatchItem
+): MatchItem {
+  if (match.status !== 'finished') return match;
+  const map = getOrResetTodayPreMatchMap(dateKey);
+  const snap = map?.get(match.id);
+  if (!snap) return match;
+
+  match.homeRank = snap.homeRank;
+  match.awayRank = snap.awayRank;
+  match.homeOverall = snap.homeOverall;
+  match.awayOverall = snap.awayOverall;
+  match.homeSplit = snap.homeSplit;
+  match.awaySplit = snap.awaySplit;
+  match.hydrated = true;
+  return match;
+}
 
 export function sendJson(
   res: ServerResponse,
@@ -1807,16 +1890,56 @@ async function hydrateSingleMatch(match: MatchItem): Promise<HydrationPayload> {
   return payload;
 }
 
-function applyHydrationToMatch(match: MatchItem, payload: HydrationPayload): MatchItem {
+function applyHydrationToMatch(
+  match: MatchItem,
+  payload: HydrationPayload,
+  dateKey?: string
+): MatchItem {
+  const effectiveDateKey =
+    dateKey || getDateKeyFromTimestampRome(match.kickoffTimestamp);
+
+  if (match.status !== 'finished') {
+    match.hydrated = true;
+    match.homeRank = payload.homeRank;
+    match.awayRank = payload.awayRank;
+    match.homeOverall = payload.homeOverall;
+    match.awayOverall = payload.awayOverall;
+    match.homeSplit = payload.homeSplit;
+    match.awaySplit = payload.awaySplit;
+    match.h2hMatches = payload.h2hMatches;
+    match.odds = payload.odds;
+    recordPreMatchSnapshotForMatch(effectiveDateKey, match, {
+      homeRank: payload.homeRank,
+      awayRank: payload.awayRank,
+      homeOverall: payload.homeOverall,
+      awayOverall: payload.awayOverall,
+      homeSplit: payload.homeSplit,
+      awaySplit: payload.awaySplit,
+    });
+    return match;
+  }
+
   match.hydrated = true;
-  match.homeRank = payload.homeRank;
-  match.awayRank = payload.awayRank;
-  match.homeOverall = payload.homeOverall;
-  match.awayOverall = payload.awayOverall;
-  match.homeSplit = payload.homeSplit;
-  match.awaySplit = payload.awaySplit;
   match.h2hMatches = payload.h2hMatches;
   match.odds = payload.odds;
+
+  const snapMap = getOrResetTodayPreMatchMap(effectiveDateKey);
+  const frozen = snapMap?.get(match.id);
+  if (frozen) {
+    match.homeRank = frozen.homeRank;
+    match.awayRank = frozen.awayRank;
+    match.homeOverall = frozen.homeOverall;
+    match.awayOverall = frozen.awayOverall;
+    match.homeSplit = frozen.homeSplit;
+    match.awaySplit = frozen.awaySplit;
+  } else {
+    match.homeRank = payload.homeRank;
+    match.awayRank = payload.awayRank;
+    match.homeOverall = payload.homeOverall;
+    match.awayOverall = payload.awayOverall;
+    match.homeSplit = payload.homeSplit;
+    match.awaySplit = payload.awaySplit;
+  }
   return match;
 }
 
@@ -2222,11 +2345,28 @@ export async function getDailyMatchesByDateKey(
   forceRefresh = false
 ): Promise<DailyCacheEntry> {
   const existing = dailyCache.get(targetDateKey);
+  if (existing) {
+    for (const prevMatch of existing.matches) {
+      if (prevMatch.hydrated && prevMatch.status !== 'finished') {
+        recordPreMatchSnapshotForMatch(targetDateKey, prevMatch, {
+          homeRank: prevMatch.homeRank,
+          awayRank: prevMatch.awayRank,
+          homeOverall: prevMatch.homeOverall,
+          awayOverall: prevMatch.awayOverall,
+          homeSplit: prevMatch.homeSplit,
+          awaySplit: prevMatch.awaySplit,
+        });
+      }
+    }
+  }
+
   if (!forceRefresh && existing && Date.now() - existing.fetchedAt < DAILY_TTL_MS) {
     for (const m of existing.matches) {
       if (!m.hydrated) {
         const h = hydrationCache.get(m.id);
-        if (h) applyHydrationToMatch(m, h);
+        if (h) applyHydrationToMatch(m, h, targetDateKey);
+      } else {
+        applyPreMatchSnapshotIfFinished(targetDateKey, m);
       }
     }
     return existing;
@@ -2246,9 +2386,22 @@ export async function getDailyMatchesByDateKey(
   const scoreTrendMatchedCount = attachScoreTrendToMatches(matches, stEntries);
 
   for (const m of matches) {
+    if (m.hydrated && m.status !== 'finished') {
+      recordPreMatchSnapshotForMatch(targetDateKey, m, {
+        homeRank: m.homeRank,
+        awayRank: m.awayRank,
+        homeOverall: m.homeOverall,
+        awayOverall: m.awayOverall,
+        homeSplit: m.homeSplit,
+        awaySplit: m.awaySplit,
+      });
+    } else if (m.status === 'finished') {
+      applyPreMatchSnapshotIfFinished(targetDateKey, m);
+    }
+
     const cached = hydrationCache.get(m.id);
     if (cached && Date.now() - cached.cachedAt < HYDRATION_TTL_MS) {
-      applyHydrationToMatch(m, cached);
+      applyHydrationToMatch(m, cached, targetDateKey);
     }
   }
 
@@ -2258,7 +2411,7 @@ export async function getDailyMatchesByDateKey(
 
     const hydratePromise = runConcurrentPool(unhydratedPriority, 12, async (match) => {
       const payload = await hydrateSingleMatch(match);
-      applyHydrationToMatch(match, payload);
+      applyHydrationToMatch(match, payload, targetDateKey);
     });
 
     if (IS_SERVERLESS) {
@@ -2272,7 +2425,7 @@ export async function getDailyMatchesByDateKey(
       if (backgroundQueue.length > 0) {
         void runConcurrentPool(backgroundQueue, 8, async (match) => {
           const payload = await hydrateSingleMatch(match);
-          applyHydrationToMatch(match, payload);
+          applyHydrationToMatch(match, payload, targetDateKey);
         });
       }
     }
@@ -2409,6 +2562,10 @@ export async function handleHydrateMatches(
     const rawDateKey = typeof body.dateKey === 'string' ? body.dateKey.trim() : '';
     const dayOffset = Number.parseInt(String(body.dayOffset ?? '0'), 10) || 0;
 
+    const effectiveBodyDateKey = parseIsoDateKeyParts(rawDateKey)
+      ? rawDateKey
+      : undefined;
+
     // Stateless fast path (ideal for Vercel Serverless): client provides match stubs directly
     if (Array.isArray(rawItems) && rawItems.length > 0) {
       const targets: MatchItem[] = rawItems
@@ -2425,7 +2582,7 @@ export async function handleHydrateMatches(
       await runConcurrentPool(targets, 12, async (match) => {
         if (match.source === 'flashscore') {
           const payload = await hydrateSingleMatch(match);
-          applyHydrationToMatch(match, payload);
+          applyHydrationToMatch(match, payload, effectiveBodyDateKey);
         }
       });
 
@@ -2442,9 +2599,7 @@ export async function handleHydrateMatches(
       .filter((id): id is string => typeof id === 'string' && id.length > 0)
       .slice(0, 25);
 
-    const targetDateKey = parseIsoDateKeyParts(rawDateKey)
-      ? rawDateKey
-      : getDateKeyForOffset(dayOffset);
+    const targetDateKey = effectiveBodyDateKey ?? getDateKeyForOffset(dayOffset);
 
     let entry = dailyCache.get(targetDateKey);
     if (!entry) {
@@ -2459,7 +2614,7 @@ export async function handleHydrateMatches(
     await runConcurrentPool(targets, 12, async (match) => {
       if (match.source === 'flashscore') {
         const payload = await hydrateSingleMatch(match);
-        applyHydrationToMatch(match, payload);
+        applyHydrationToMatch(match, payload, targetDateKey);
       }
     });
 
@@ -2531,19 +2686,37 @@ export async function handleSyncResults(
         stEntries
       );
 
+      const status = directRes.status || 'scheduled';
+      const frozenSnap =
+        status === 'finished'
+          ? getOrResetTodayPreMatchMap(rawDateKey)?.get(item.matchId)
+          : undefined;
+
       synced.push({
         matchId: item.matchId,
-        status: directRes.status || 'scheduled',
+        status,
         homeScore: directRes.homeScore,
         awayScore: directRes.awayScore,
-        homeRank: ranksRes.homeRank,
-        awayRank: ranksRes.awayRank,
-        homeOverallPPG: formRes.homeOverall?.ppg ?? null,
-        awayOverallPPG: formRes.awayOverall?.ppg ?? null,
-        homeSplitPPG: formRes.homeSplit?.ppg ?? null,
-        awaySplitPPG: formRes.awaySplit?.ppg ?? null,
-        homeForm: formRes.homeOverall?.form.join('-') ?? '',
-        awayForm: formRes.awayOverall?.form.join('-') ?? '',
+        homeRank: frozenSnap ? frozenSnap.homeRank : ranksRes.homeRank,
+        awayRank: frozenSnap ? frozenSnap.awayRank : ranksRes.awayRank,
+        homeOverallPPG: frozenSnap
+          ? (frozenSnap.homeOverall?.ppg ?? null)
+          : (formRes.homeOverall?.ppg ?? null),
+        awayOverallPPG: frozenSnap
+          ? (frozenSnap.awayOverall?.ppg ?? null)
+          : (formRes.awayOverall?.ppg ?? null),
+        homeSplitPPG: frozenSnap
+          ? (frozenSnap.homeSplit?.ppg ?? null)
+          : (formRes.homeSplit?.ppg ?? null),
+        awaySplitPPG: frozenSnap
+          ? (frozenSnap.awaySplit?.ppg ?? null)
+          : (formRes.awaySplit?.ppg ?? null),
+        homeForm: frozenSnap
+          ? (frozenSnap.homeOverall?.form.join('-') ?? '')
+          : (formRes.homeOverall?.form.join('-') ?? ''),
+        awayForm: frozenSnap
+          ? (frozenSnap.awayOverall?.form.join('-') ?? '')
+          : (formRes.awayOverall?.form.join('-') ?? ''),
         odds: oddsRes.odds,
         asianOdds: stAsian,
       });

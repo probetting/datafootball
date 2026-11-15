@@ -43,6 +43,7 @@ import type {
   PPGMode,
   SortDirection,
   SortField,
+  TeamFormSummary,
   ViewTab,
 } from './types/match';
 import {
@@ -68,6 +69,81 @@ const ONLY_CHECKED_LEAGUES_STORAGE_KEY = 'quotappg_only_checked_leagues_v1';
 const GROUP_BY_LEAGUE_STORAGE_KEY = 'quotappg_group_by_league_v1';
 const THEME_STORAGE_KEY = 'quotappg_theme_v1';
 const HIDE_RESULTS_STORAGE_KEY = 'quotappg_hide_results_v1';
+const DAILY_PREMATCH_SNAPSHOT_KEY = 'quotappg_daily_prematch_snapshot_v1';
+
+interface DailyPreMatchSnapshotItem {
+  homeRank: number | null;
+  awayRank: number | null;
+  homeOverall: TeamFormSummary | null;
+  awayOverall: TeamFormSummary | null;
+  homeSplit: TeamFormSummary | null;
+  awaySplit: TeamFormSummary | null;
+}
+
+interface DailyPreMatchSnapshotStore {
+  dateKey: string;
+  items: Record<string, DailyPreMatchSnapshotItem>;
+}
+
+function hasSnapshotPpgOrRank(m: MatchItem): boolean {
+  return (
+    m.homeOverall !== null ||
+    m.awayOverall !== null ||
+    m.homeSplit !== null ||
+    m.awaySplit !== null ||
+    m.homeRank !== null ||
+    m.awayRank !== null
+  );
+}
+
+function readDailyPreMatchSnapshot(todayKey: string): DailyPreMatchSnapshotStore {
+  try {
+    const raw = localStorage.getItem(DAILY_PREMATCH_SNAPSHOT_KEY);
+    if (!raw) return { dateKey: todayKey, items: {} };
+    const parsed = JSON.parse(raw) as Partial<DailyPreMatchSnapshotStore>;
+    if (!parsed || parsed.dateKey !== todayKey || !parsed.items || typeof parsed.items !== 'object') {
+      localStorage.removeItem(DAILY_PREMATCH_SNAPSHOT_KEY);
+      return { dateKey: todayKey, items: {} };
+    }
+    return { dateKey: todayKey, items: parsed.items };
+  } catch {
+    return { dateKey: todayKey, items: {} };
+  }
+}
+
+function stripRecentMatchesForStorage(summary: TeamFormSummary | null): TeamFormSummary | null {
+  if (!summary) return null;
+  return {
+    ...summary,
+    recentMatches: [],
+  };
+}
+
+function writeDailyPreMatchSnapshot(store: DailyPreMatchSnapshotStore): void {
+  try {
+    localStorage.setItem(DAILY_PREMATCH_SNAPSHOT_KEY, JSON.stringify(store));
+  } catch {
+    try {
+      const compactItems: Record<string, DailyPreMatchSnapshotItem> = {};
+      for (const [id, item] of Object.entries(store.items)) {
+        compactItems[id] = {
+          homeRank: item.homeRank,
+          awayRank: item.awayRank,
+          homeOverall: stripRecentMatchesForStorage(item.homeOverall),
+          awayOverall: stripRecentMatchesForStorage(item.awayOverall),
+          homeSplit: stripRecentMatchesForStorage(item.homeSplit),
+          awaySplit: stripRecentMatchesForStorage(item.awaySplit),
+        };
+      }
+      localStorage.setItem(
+        DAILY_PREMATCH_SNAPSHOT_KEY,
+        JSON.stringify({ dateKey: store.dateKey, items: compactItems })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+}
 
 export default function App() {
   // Switchable Dark / Light theme state persisted in localStorage
@@ -228,6 +304,91 @@ export default function App() {
 
   const inFlightHydrationRef = useRef<Set<string>>(new Set());
   const loadRequestSeqRef = useRef<number>(0);
+  const matchesRef = useRef<MatchItem[]>(matches);
+  matchesRef.current = matches;
+  const matchesDateKeyRef = useRef<string>(dateKey);
+  matchesDateKeyRef.current = dateKey;
+  const preMatchSnapshotRef = useRef<DailyPreMatchSnapshotStore>(
+    readDailyPreMatchSnapshot(getTodayDateKeyRome())
+  );
+
+  const captureAndApplyPreMatchFreeze = useCallback(
+    (
+      targetDateKey: string,
+      freshToday: string,
+      incomingMatches: MatchItem[]
+    ): MatchItem[] => {
+      if (targetDateKey !== freshToday) {
+        if (preMatchSnapshotRef.current.dateKey !== freshToday) {
+          preMatchSnapshotRef.current = readDailyPreMatchSnapshot(freshToday);
+        }
+        return incomingMatches;
+      }
+
+      if (preMatchSnapshotRef.current.dateKey !== freshToday) {
+        preMatchSnapshotRef.current = readDailyPreMatchSnapshot(freshToday);
+      }
+
+      const items = { ...preMatchSnapshotRef.current.items };
+      let changed = false;
+
+      if (matchesDateKeyRef.current === freshToday) {
+        for (const prevM of matchesRef.current) {
+          if (
+            prevM.hydrated &&
+            prevM.status !== 'finished' &&
+            hasSnapshotPpgOrRank(prevM)
+          ) {
+            items[prevM.id] = {
+              homeRank: prevM.homeRank,
+              awayRank: prevM.awayRank,
+              homeOverall: prevM.homeOverall,
+              awayOverall: prevM.awayOverall,
+              homeSplit: prevM.homeSplit,
+              awaySplit: prevM.awaySplit,
+            };
+            changed = true;
+          }
+        }
+      }
+
+      for (const m of incomingMatches) {
+        if (m.hydrated && m.status !== 'finished' && hasSnapshotPpgOrRank(m)) {
+          items[m.id] = {
+            homeRank: m.homeRank,
+            awayRank: m.awayRank,
+            homeOverall: m.homeOverall,
+            awayOverall: m.awayOverall,
+            homeSplit: m.homeSplit,
+            awaySplit: m.awaySplit,
+          };
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        preMatchSnapshotRef.current = { dateKey: freshToday, items };
+        writeDailyPreMatchSnapshot(preMatchSnapshotRef.current);
+      }
+
+      return incomingMatches.map((m) => {
+        if (m.status !== 'finished') return m;
+        const snap = items[m.id];
+        if (!snap) return m;
+        return {
+          ...m,
+          hydrated: true,
+          homeRank: snap.homeRank,
+          awayRank: snap.awayRank,
+          homeOverall: snap.homeOverall,
+          awayOverall: snap.awayOverall,
+          homeSplit: snap.homeSplit,
+          awaySplit: snap.awaySplit,
+        };
+      });
+    },
+    []
+  );
 
   useEffect(() => {
     try {
@@ -574,7 +735,12 @@ export default function App() {
           });
         }
 
-        setMatches(data.matches);
+        const stabilizedMatches = captureAndApplyPreMatchFreeze(
+          data.dateKey,
+          freshToday,
+          data.matches
+        );
+        setMatches(stabilizedMatches);
         setDateKey(data.dateKey);
         setDateLabel(data.dateLabel);
         setFetchedAt(data.fetchedAt);
@@ -896,7 +1062,13 @@ export default function App() {
         );
         if (!data.matches || data.matches.length === 0) return;
 
-        const updatedMap = new Map(data.matches.map((m) => [m.id, m]));
+        const freshToday = getTodayDateKeyRome();
+        const stabilized = captureAndApplyPreMatchFreeze(
+          selectedDateKey,
+          freshToday,
+          data.matches
+        );
+        const updatedMap = new Map(stabilized.map((m) => [m.id, m]));
         setMatches((prev) => prev.map((item) => updatedMap.get(item.id) ?? item));
       } catch {
         for (const id of neededIds) {
@@ -1014,7 +1186,9 @@ export default function App() {
     if (filteredAndSortedMatches.length === 0) return;
     const hydrated = await hydrateMatchesBeforeArchive(
       filteredAndSortedMatches.slice(0, 300),
-      dayOffset
+      dayOffset,
+      undefined,
+      dateKey
     );
     const records = hydrated.map((m) =>
       matchItemToArchivedRecord('local_export', dateKey || 'oggi', m)
@@ -1027,7 +1201,9 @@ export default function App() {
     if (favMatches.length === 0) return;
     const hydrated = await hydrateMatchesBeforeArchive(
       favMatches.slice(0, 300),
-      dayOffset
+      dayOffset,
+      undefined,
+      dateKey
     );
     const records = hydrated.map((m) =>
       matchItemToArchivedRecord('local_export', dateKey || 'oggi', m)

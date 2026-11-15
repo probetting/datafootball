@@ -628,6 +628,7 @@ export function TopBar({
             type="button"
             onClick={onRefresh}
             disabled={isRefreshing}
+            title="Aggiorna risultati e quote (PPG e classifiche dei match conclusi restano bloccati fino a mezzanotte)"
             className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 h-8 text-xs font-semibold text-white bg-slate-900 dark:bg-blue-600 rounded-md hover:bg-slate-800 dark:hover:bg-blue-500 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
           >
             <RefreshCw
