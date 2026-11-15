@@ -89,6 +89,7 @@ const COUNTRY_IT_MAP: Record<string, string> = {
 
 interface HydrationPayload {
   cachedAt: number;
+  hadTransientError?: boolean;
   homeRank: number | null;
   awayRank: number | null;
   homeOverall: TeamFormSummary | null;
@@ -1591,168 +1592,383 @@ function extractFlashscoreAsianFallback(
   };
 }
 
+type FlashscoreGraphqlOddsPayload = {
+  settings?: {
+    bookmakers?: Array<{
+      bookmaker?: { id?: number; name?: string };
+    }>;
+  };
+  odds?: Array<{
+    bettingType?: string;
+    bettingScope?: string;
+    bookmakerId?: number;
+    odds?: Array<{
+      eventParticipantId?: string | null;
+      value?: string;
+      opening?: string;
+      active?: boolean;
+      selection?: string | null;
+      bothTeamsToScore?: boolean | null;
+      handicap?: { value?: string } | null;
+    }>;
+  }>;
+};
+
+async function fetchFlashscoreOddsGraphql(
+  matchId: string,
+  geoIpCode: string,
+  geoIpSubdivisionCode: string
+): Promise<{
+  payload: FlashscoreGraphqlOddsPayload | null;
+  transientError: boolean;
+}> {
+  const url = `https://global.ds.lsapp.eu/odds/pq_graphql?_hash=oce&eventId=${matchId}&projectId=2&geoIpCode=${geoIpCode}&geoIpSubdivisionCode=${geoIpSubdivisionCode}`;
+  let lastTransient = false;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetchWithTimeout(url, { headers: FS_HEADERS }, 6500);
+      if (!res.ok) {
+        lastTransient = res.status >= 500 || res.status === 429;
+        if (lastTransient && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
+        }
+        return { payload: null, transientError: lastTransient };
+      }
+
+      const json = (await res.json()) as {
+        data?: { findOddsByEventId?: FlashscoreGraphqlOddsPayload };
+      };
+      return {
+        payload: json.data?.findOddsByEventId ?? null,
+        transientError: false,
+      };
+    } catch {
+      lastTransient = true;
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 250));
+        continue;
+      }
+    }
+  }
+
+  return { payload: null, transientError: lastTransient };
+}
+
+function parseFlashscoreOddsPayload(
+  payload: FlashscoreGraphqlOddsPayload | null,
+  homeParticipantId: string,
+  awayParticipantId: string
+): { odds: MatchOdds | null; fallbackAsianOdds: AsianHandicapOdds | null } {
+  if (!payload?.odds || payload.odds.length === 0) {
+    return { odds: null, fallbackAsianOdds: null };
+  }
+
+  const bookieNames = new Map<number, string>();
+  const preferredBookieOrder: number[] = [];
+  for (const b of payload.settings?.bookmakers ?? []) {
+    if (b.bookmaker?.id && b.bookmaker?.name) {
+      bookieNames.set(b.bookmaker.id, b.bookmaker.name);
+      preferredBookieOrder.push(b.bookmaker.id);
+    }
+  }
+
+  const orderCandidates = (bettingType: string, preferMostLines = false) => {
+    const candidates = payload.odds!.filter(
+      (o) =>
+        o.bettingType === bettingType &&
+        (o.bettingScope === 'FULL_TIME' || !o.bettingScope) &&
+        Array.isArray(o.odds) &&
+        o.odds.length > 0
+    );
+    if (candidates.length === 0) return [];
+    if (preferMostLines) {
+      return [...candidates].sort(
+        (a, b) => (b.odds?.length || 0) - (a.odds?.length || 0)
+      );
+    }
+    const ordered: typeof candidates = [];
+    const seen = new Set<(typeof candidates)[number]>();
+    for (const prefId of preferredBookieOrder) {
+      for (const c of candidates) {
+        if (c.bookmakerId === prefId && !seen.has(c)) {
+          ordered.push(c);
+          seen.add(c);
+        }
+      }
+    }
+    for (const c of candidates) {
+      if (!seen.has(c)) {
+        ordered.push(c);
+        seen.add(c);
+      }
+    }
+    return ordered;
+  };
+
+  let odd1: number | null = null;
+  let oddX: number | null = null;
+  let odd2: number | null = null;
+  let open1: number | null = null;
+  let openX: number | null = null;
+  let open2: number | null = null;
+  let bookmaker: string | null = null;
+
+  const extractHdaFromCandidate = (
+    items: NonNullable<NonNullable<FlashscoreGraphqlOddsPayload['odds']>[number]['odds']>
+  ) => {
+    let h1: number | null = null;
+    let hX: number | null = null;
+    let h2: number | null = null;
+    let o1: number | null = null;
+    let oX: number | null = null;
+    let o2: number | null = null;
+
+    for (const item of items) {
+      const sel = (item.selection || '').toUpperCase();
+      if (
+        (homeParticipantId && item.eventParticipantId === homeParticipantId) ||
+        sel === 'HOME' ||
+        sel === '1'
+      ) {
+        h1 = parseOddNum(item.value);
+        o1 = parseOddNum(item.opening);
+      } else if (
+        (awayParticipantId && item.eventParticipantId === awayParticipantId) ||
+        sel === 'AWAY' ||
+        sel === '2'
+      ) {
+        h2 = parseOddNum(item.value);
+        o2 = parseOddNum(item.opening);
+      } else if (item.eventParticipantId === null || sel === 'DRAW' || sel === 'X') {
+        hX = parseOddNum(item.value);
+        oX = parseOddNum(item.opening);
+      }
+    }
+
+    if ((h1 === null || h2 === null) && items.length >= 2) {
+      const nonDraw = items.filter(
+        (it) =>
+          it.eventParticipantId !== null &&
+          (it.selection || '').toUpperCase() !== 'DRAW' &&
+          (it.selection || '').toUpperCase() !== 'X'
+      );
+      if (nonDraw.length === 2) {
+        if (h1 === null) {
+          h1 = parseOddNum(nonDraw[0]?.value);
+          o1 = parseOddNum(nonDraw[0]?.opening);
+        }
+        if (h2 === null) {
+          h2 = parseOddNum(nonDraw[1]?.value);
+          o2 = parseOddNum(nonDraw[1]?.opening);
+        }
+      } else if (items.length === 3 && h1 === null && h2 === null) {
+        h1 = parseOddNum(items[0]?.value);
+        o1 = parseOddNum(items[0]?.opening);
+        h2 = parseOddNum(items[1]?.value);
+        o2 = parseOddNum(items[1]?.opening);
+        if (hX === null) {
+          hX = parseOddNum(items[2]?.value);
+          oX = parseOddNum(items[2]?.opening);
+        }
+      }
+    }
+
+    return { h1, hX, h2, o1, oX, o2 };
+  };
+
+  let bestPartialHda: {
+    h1: number | null;
+    hX: number | null;
+    h2: number | null;
+    o1: number | null;
+    oX: number | null;
+    o2: number | null;
+    bookie: string | null;
+  } | null = null;
+
+  for (const hda of orderCandidates('HOME_DRAW_AWAY')) {
+    if (!hda.odds) continue;
+    const ext = extractHdaFromCandidate(hda.odds);
+    const bk =
+      hda.bookmakerId && bookieNames.has(hda.bookmakerId)
+        ? bookieNames.get(hda.bookmakerId) || null
+        : null;
+
+    if (ext.h1 !== null && ext.hX !== null && ext.h2 !== null) {
+      odd1 = ext.h1;
+      oddX = ext.hX;
+      odd2 = ext.h2;
+      open1 = ext.o1;
+      openX = ext.oX;
+      open2 = ext.o2;
+      bookmaker = bk;
+      break;
+    }
+
+    if (
+      !bestPartialHda &&
+      (ext.h1 !== null || ext.hX !== null || ext.h2 !== null)
+    ) {
+      bestPartialHda = { ...ext, bookie: bk };
+    }
+  }
+
+  if (odd1 === null && oddX === null && odd2 === null && bestPartialHda) {
+    odd1 = bestPartialHda.h1;
+    oddX = bestPartialHda.hX;
+    odd2 = bestPartialHda.h2;
+    open1 = bestPartialHda.o1;
+    openX = bestPartialHda.oX;
+    open2 = bestPartialHda.o2;
+    bookmaker = bestPartialHda.bookie;
+  }
+
+  let over25: number | null = null;
+  let under25: number | null = null;
+  for (const ou of orderCandidates('OVER_UNDER')) {
+    if (!ou.odds) continue;
+    let candOver: number | null = null;
+    let candUnder: number | null = null;
+    for (const item of ou.odds) {
+      if (Number(item.handicap?.value) === 2.5) {
+        if (item.selection === 'OVER') candOver = parseOddNum(item.value);
+        else if (item.selection === 'UNDER') candUnder = parseOddNum(item.value);
+      }
+    }
+    if (candOver !== null && candUnder !== null) {
+      over25 = candOver;
+      under25 = candUnder;
+      break;
+    }
+    if (over25 === null && candOver !== null) over25 = candOver;
+    if (under25 === null && candUnder !== null) under25 = candUnder;
+  }
+
+  let bttsYes: number | null = null;
+  let bttsNo: number | null = null;
+  for (const btts of orderCandidates('BOTH_TEAMS_TO_SCORE')) {
+    if (!btts.odds) continue;
+    let candYes: number | null = null;
+    let candNo: number | null = null;
+    for (const item of btts.odds) {
+      if (item.bothTeamsToScore === true) candYes = parseOddNum(item.value);
+      else if (item.bothTeamsToScore === false) candNo = parseOddNum(item.value);
+    }
+    if (candYes !== null && candNo !== null) {
+      bttsYes = candYes;
+      bttsNo = candNo;
+      break;
+    }
+    if (bttsYes === null && candYes !== null) bttsYes = candYes;
+    if (bttsNo === null && candNo !== null) bttsNo = candNo;
+  }
+
+  let fallbackAsianOdds: AsianHandicapOdds | null = null;
+  const ahCandidates = orderCandidates('ASIAN_HANDICAP', true);
+  for (const ahMarket of ahCandidates) {
+    if (!ahMarket.odds) continue;
+    const ahBookieName =
+      (ahMarket.bookmakerId && bookieNames.get(ahMarket.bookmakerId)) ||
+      bookmaker ||
+      'Bookmaker';
+    const parsedAh = extractFlashscoreAsianFallback(
+      ahMarket.odds,
+      homeParticipantId,
+      awayParticipantId,
+      ahBookieName
+    );
+    if (parsedAh) {
+      fallbackAsianOdds = parsedAh;
+      break;
+    }
+  }
+
+  const odds: MatchOdds | null =
+    odd1 === null && oddX === null && odd2 === null && over25 === null
+      ? null
+      : {
+          odd1,
+          oddX,
+          odd2,
+          open1,
+          openX,
+          open2,
+          over25,
+          under25,
+          bttsYes,
+          bttsNo,
+          bookmaker,
+        };
+
+  return { odds, fallbackAsianOdds };
+}
+
 async function fetchFlashscoreMatchOdds(
   matchId: string,
   homeParticipantId: string,
   awayParticipantId: string
-): Promise<{ odds: MatchOdds | null; fallbackAsianOdds: AsianHandicapOdds | null }> {
-  try {
-    const res = await fetchWithTimeout(
-      `https://global.ds.lsapp.eu/odds/pq_graphql?_hash=oce&eventId=${matchId}&projectId=2&geoIpCode=IT&geoIpSubdivisionCode=IT25`,
-      { headers: FS_HEADERS },
-      5500
-    );
-    if (!res.ok) return { odds: null, fallbackAsianOdds: null };
+): Promise<{
+  odds: MatchOdds | null;
+  fallbackAsianOdds: AsianHandicapOdds | null;
+  transientError: boolean;
+}> {
+  const itRes = await fetchFlashscoreOddsGraphql(matchId, 'IT', 'IT25');
+  const itParsed = parseFlashscoreOddsPayload(
+    itRes.payload,
+    homeParticipantId,
+    awayParticipantId
+  );
 
-    const json = (await res.json()) as {
-      data?: {
-        findOddsByEventId?: {
-          settings?: {
-            bookmakers?: Array<{
-              bookmaker?: { id?: number; name?: string };
-            }>;
-          };
-          odds?: Array<{
-            bettingType?: string;
-            bettingScope?: string;
-            bookmakerId?: number;
-            odds?: Array<{
-              eventParticipantId?: string | null;
-              value?: string;
-              opening?: string;
-              active?: boolean;
-              selection?: string | null;
-              bothTeamsToScore?: boolean | null;
-              handicap?: { value?: string } | null;
-            }>;
-          }>;
-        };
-      };
+  const hasComplete1X2 =
+    itParsed.odds?.odd1 !== null &&
+    itParsed.odds?.odd1 !== undefined &&
+    itParsed.odds?.oddX !== null &&
+    itParsed.odds?.oddX !== undefined &&
+    itParsed.odds?.odd2 !== null &&
+    itParsed.odds?.odd2 !== undefined;
+
+  if (hasComplete1X2) {
+    return {
+      odds: itParsed.odds,
+      fallbackAsianOdds: itParsed.fallbackAsianOdds,
+      transientError: false,
     };
-
-    const payload = json.data?.findOddsByEventId;
-    if (!payload?.odds || payload.odds.length === 0) {
-      return { odds: null, fallbackAsianOdds: null };
-    }
-
-    const bookieNames = new Map<number, string>();
-    const preferredBookieOrder: number[] = [];
-    for (const b of payload.settings?.bookmakers ?? []) {
-      if (b.bookmaker?.id && b.bookmaker?.name) {
-        bookieNames.set(b.bookmaker.id, b.bookmaker.name);
-        preferredBookieOrder.push(b.bookmaker.id);
-      }
-    }
-
-    const pickBestMarket = (bettingType: string, preferMostLines = false) => {
-      const candidates = payload.odds!.filter(
-        (o) =>
-          o.bettingType === bettingType &&
-          (o.bettingScope === 'FULL_TIME' || !o.bettingScope) &&
-          Array.isArray(o.odds) &&
-          o.odds.length > 0
-      );
-      if (candidates.length === 0) return undefined;
-      if (preferMostLines) {
-        return candidates.sort((a, b) => (b.odds?.length || 0) - (a.odds?.length || 0))[0];
-      }
-      for (const prefId of preferredBookieOrder) {
-        const found = candidates.find((c) => c.bookmakerId === prefId);
-        if (found) return found;
-      }
-      return candidates[0];
-    };
-
-    let odd1: number | null = null;
-    let oddX: number | null = null;
-    let odd2: number | null = null;
-    let open1: number | null = null;
-    let openX: number | null = null;
-    let open2: number | null = null;
-    let bookmaker: string | null = null;
-
-    const hda = pickBestMarket('HOME_DRAW_AWAY');
-    if (hda?.odds) {
-      if (hda.bookmakerId && bookieNames.has(hda.bookmakerId)) {
-        bookmaker = bookieNames.get(hda.bookmakerId) || null;
-      }
-      for (const item of hda.odds) {
-        if (homeParticipantId && item.eventParticipantId === homeParticipantId) {
-          odd1 = parseOddNum(item.value);
-          open1 = parseOddNum(item.opening);
-        } else if (awayParticipantId && item.eventParticipantId === awayParticipantId) {
-          odd2 = parseOddNum(item.value);
-          open2 = parseOddNum(item.opening);
-        } else if (item.eventParticipantId === null) {
-          oddX = parseOddNum(item.value);
-          openX = parseOddNum(item.opening);
-        }
-      }
-      if (odd1 === null && odd2 === null && hda.odds.length === 3) {
-        odd1 = parseOddNum(hda.odds[0]?.value);
-        odd2 = parseOddNum(hda.odds[1]?.value);
-        oddX = parseOddNum(hda.odds[2]?.value);
-      }
-    }
-
-    let over25: number | null = null;
-    let under25: number | null = null;
-    const ou = pickBestMarket('OVER_UNDER');
-    if (ou?.odds) {
-      for (const item of ou.odds) {
-        if (item.handicap?.value === '2.5') {
-          if (item.selection === 'OVER') over25 = parseOddNum(item.value);
-          else if (item.selection === 'UNDER') under25 = parseOddNum(item.value);
-        }
-      }
-    }
-
-    let bttsYes: number | null = null;
-    let bttsNo: number | null = null;
-    const btts = pickBestMarket('BOTH_TEAMS_TO_SCORE');
-    if (btts?.odds) {
-      for (const item of btts.odds) {
-        if (item.bothTeamsToScore === true) bttsYes = parseOddNum(item.value);
-        else if (item.bothTeamsToScore === false) bttsNo = parseOddNum(item.value);
-      }
-    }
-
-    let fallbackAsianOdds: AsianHandicapOdds | null = null;
-    const ahMarket = pickBestMarket('ASIAN_HANDICAP', true);
-    if (ahMarket?.odds) {
-      const ahBookieName =
-        (ahMarket.bookmakerId && bookieNames.get(ahMarket.bookmakerId)) ||
-        bookmaker ||
-        'Bookmaker';
-      fallbackAsianOdds = extractFlashscoreAsianFallback(
-        ahMarket.odds,
-        homeParticipantId,
-        awayParticipantId,
-        ahBookieName
-      );
-    }
-
-    const odds: MatchOdds | null =
-      odd1 === null && oddX === null && odd2 === null && over25 === null
-        ? null
-        : {
-            odd1,
-            oddX,
-            odd2,
-            open1,
-            openX,
-            open2,
-            over25,
-            under25,
-            bttsYes,
-            bttsNo,
-            bookmaker,
-          };
-
-    return { odds, fallbackAsianOdds };
-  } catch {
-    return { odds: null, fallbackAsianOdds: null };
   }
+
+  // Fallback to GB international bookmakers for cups/foreign leagues omitted by IT ADM feed
+  const gbRes = await fetchFlashscoreOddsGraphql(matchId, 'GB', 'GBENG');
+  const gbParsed = parseFlashscoreOddsPayload(
+    gbRes.payload,
+    homeParticipantId,
+    awayParticipantId
+  );
+
+  let mergedOdds = itParsed.odds || gbParsed.odds;
+  if (itParsed.odds && gbParsed.odds) {
+    mergedOdds = {
+      odd1: itParsed.odds.odd1 ?? gbParsed.odds.odd1,
+      oddX: itParsed.odds.oddX ?? gbParsed.odds.oddX,
+      odd2: itParsed.odds.odd2 ?? gbParsed.odds.odd2,
+      open1: itParsed.odds.open1 ?? gbParsed.odds.open1,
+      openX: itParsed.odds.openX ?? gbParsed.odds.openX,
+      open2: itParsed.odds.open2 ?? gbParsed.odds.open2,
+      over25: itParsed.odds.over25 ?? gbParsed.odds.over25,
+      under25: itParsed.odds.under25 ?? gbParsed.odds.under25,
+      bttsYes: itParsed.odds.bttsYes ?? gbParsed.odds.bttsYes,
+      bttsNo: itParsed.odds.bttsNo ?? gbParsed.odds.bttsNo,
+      bookmaker: itParsed.odds.bookmaker ?? gbParsed.odds.bookmaker,
+    };
+  }
+
+  return {
+    odds: mergedOdds,
+    fallbackAsianOdds: itParsed.fallbackAsianOdds ?? gbParsed.fallbackAsianOdds,
+    transientError: Boolean(
+      !mergedOdds && (itRes.transientError || gbRes.transientError)
+    ),
+  };
 }
 
 async function loadLeagueStandingsByMatch(
@@ -1852,8 +2068,11 @@ async function resolveMatchRanks(params: {
 
 async function hydrateSingleMatch(match: MatchItem): Promise<HydrationPayload> {
   const existing = hydrationCache.get(match.id);
-  if (existing && Date.now() - existing.cachedAt < HYDRATION_TTL_MS) {
-    return existing;
+  if (existing) {
+    const ttl = existing.hadTransientError ? 20_000 : HYDRATION_TTL_MS;
+    if (Date.now() - existing.cachedAt < ttl) {
+      return existing;
+    }
   }
 
   const [formResult, oddsResult, ranksResult] = await Promise.all([
@@ -1875,6 +2094,7 @@ async function hydrateSingleMatch(match: MatchItem): Promise<HydrationPayload> {
 
   const payload: HydrationPayload = {
     cachedAt: Date.now(),
+    hadTransientError: oddsResult.transientError,
     homeRank: ranksResult.homeRank,
     awayRank: ranksResult.awayRank,
     homeOverall: formResult.homeOverall,
@@ -2406,10 +2626,10 @@ export async function getDailyMatchesByDateKey(
   }
 
   if (source === 'flashscore') {
-    const initialCount = IS_SERVERLESS ? 10 : 32;
+    const initialCount = IS_SERVERLESS ? 10 : 28;
     const unhydratedPriority = matches.filter((m) => !m.hydrated).slice(0, initialCount);
 
-    const hydratePromise = runConcurrentPool(unhydratedPriority, 12, async (match) => {
+    const hydratePromise = runConcurrentPool(unhydratedPriority, 8, async (match) => {
       const payload = await hydrateSingleMatch(match);
       applyHydrationToMatch(match, payload, targetDateKey);
     });
@@ -2421,9 +2641,9 @@ export async function getDailyMatchesByDateKey(
       ]);
     } else {
       await hydratePromise;
-      const backgroundQueue = matches.filter((m) => !m.hydrated).slice(0, 90);
+      const backgroundQueue = matches.filter((m) => !m.hydrated).slice(0, 60);
       if (backgroundQueue.length > 0) {
-        void runConcurrentPool(backgroundQueue, 8, async (match) => {
+        void runConcurrentPool(backgroundQueue, 4, async (match) => {
           const payload = await hydrateSingleMatch(match);
           applyHydrationToMatch(match, payload, targetDateKey);
         });

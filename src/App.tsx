@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
 import { TopBar } from './components/TopBar';
 import { LeagueSidebar } from './components/LeagueSidebar';
 import {
@@ -9,35 +8,8 @@ import {
 } from './components/MatchToolbar';
 import { MatchesTable } from './components/MatchesTable';
 import { MatchDetailDrawer } from './components/MatchDetailDrawer';
-import { ArchiveView } from './components/ArchiveView';
-import {
-  FIREBASE_PROJECT_ID,
-  isFirebaseUserVerified,
-  signInWithGoogle,
-  signOutGoogle,
-  subscribeToAuth,
-} from './lib/firebase';
-import {
-  deleteArchivedDay,
-  exportArchivedRecordsToCSV,
-  hydrateMatchesBeforeArchive,
-  matchItemToArchivedRecord,
-  saveDailyArchiveToCloud,
-  subscribeUserArchives,
-  syncArchivedDayResults,
-  updateArchiveNotes,
-} from './services/archiveService';
-import {
-  computePreferencesHash,
-  sanitizeUserPreferences,
-  saveUserPreferences,
-  subscribeUserPreferences,
-  type PreferencesSyncStatus,
-  type SyncedUserPreferences,
-} from './services/preferencesService';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import type {
-  ArchivedMatchRecord,
-  DailyArchiveRecord,
   MatchItem,
   MatchesResponse,
   PPGMode,
@@ -46,6 +18,10 @@ import type {
   TeamFormSummary,
   ViewTab,
 } from './types/match';
+import {
+  exportMatchesToCSV,
+  hydrateMatchesForExport,
+} from './utils/csvExport';
 import {
   DEFAULT_SELECTED_LEAGUE_KEYS,
   getAllMatchPPGs,
@@ -211,22 +187,6 @@ export default function App() {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Firebase Auth & Historical Archives state
-  const [authUser, setAuthUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState<boolean>(false);
-  const [archives, setArchives] = useState<DailyArchiveRecord[]>([]);
-  const [selectedArchiveDateKey, setSelectedArchiveDateKey] = useState<string | null>(null);
-  const [isArchivingDay, setIsArchivingDay] = useState<boolean>(false);
-  const [isSyncingResults, setIsSyncingResults] = useState<boolean>(false);
-  const [archiveProgressText, setArchiveProgressText] = useState<string | null>(null);
-  const [archiveBanner, setArchiveBanner] = useState<{
-    type: 'success' | 'error';
-    message: string;
-    savedDateKey?: string;
-    unauthorizedDomain?: string;
-  } | null>(null);
-  const [copiedBannerDomain, setCopiedBannerDomain] = useState<boolean>(false);
-
   // Saved customizable checkbox league filter
   const [selectedLeagueKeys, setSelectedLeagueKeys] = useState<Set<string>>(() => {
     try {
@@ -297,12 +257,8 @@ export default function App() {
     }
   });
 
-  const [prefsSyncStatus, setPrefsSyncStatus] = useState<PreferencesSyncStatus>('idle');
-  const cloudPrefsLoadedRef = useRef<boolean>(false);
-  const cloudPrefsExistsRef = useRef<boolean>(false);
-  const lastSyncedPrefsHashRef = useRef<string>('');
-
   const inFlightHydrationRef = useRef<Set<string>>(new Set());
+  const hydrationRetriesRef = useRef<Map<string, number>>(new Map());
   const loadRequestSeqRef = useRef<number>(0);
   const matchesRef = useRef<MatchItem[]>(matches);
   matchesRef.current = matches;
@@ -405,198 +361,6 @@ export default function App() {
       // Ignore storage errors
     }
   }, [groupByLeague]);
-
-  const currentPrefsPayload = useMemo<SyncedUserPreferences>(
-    () =>
-      sanitizeUserPreferences({
-        selectedLeagueKeys: Array.from(selectedLeagueKeys),
-        onlyCheckedLeagues,
-        ppgMode,
-        theme: isDark ? 'dark' : 'light',
-        hideResults,
-        groupByLeague,
-        favoriteMatchIds: Array.from(favorites),
-      }),
-    [
-      selectedLeagueKeys,
-      onlyCheckedLeagues,
-      ppgMode,
-      isDark,
-      hideResults,
-      groupByLeague,
-      favorites,
-    ]
-  );
-
-  const currentLocalPrefsRef = useRef<SyncedUserPreferences>(currentPrefsPayload);
-  currentLocalPrefsRef.current = currentPrefsPayload;
-
-  const applyRemotePreferencesToState = useCallback((remote: SyncedUserPreferences) => {
-    setSelectedLeagueKeys(new Set(remote.selectedLeagueKeys));
-    setOnlyCheckedLeagues(remote.onlyCheckedLeagues);
-    setPPGMode(remote.ppgMode);
-    setIsDark(remote.theme === 'dark');
-    setHideResults(remote.hideResults);
-    setGroupByLeague(remote.groupByLeague);
-    setFavorites(new Set(remote.favoriteMatchIds));
-
-    try {
-      localStorage.setItem(
-        SELECTED_LEAGUES_STORAGE_KEY,
-        JSON.stringify(remote.selectedLeagueKeys)
-      );
-      localStorage.setItem(
-        ONLY_CHECKED_LEAGUES_STORAGE_KEY,
-        remote.onlyCheckedLeagues ? '1' : '0'
-      );
-      localStorage.setItem(PPG_MODE_STORAGE_KEY, remote.ppgMode);
-      localStorage.setItem(THEME_STORAGE_KEY, remote.theme);
-      localStorage.setItem(HIDE_RESULTS_STORAGE_KEY, remote.hideResults ? '1' : '0');
-      localStorage.setItem(
-        GROUP_BY_LEAGUE_STORAGE_KEY,
-        remote.groupByLeague ? '1' : '0'
-      );
-      localStorage.setItem(
-        FAVORITES_STORAGE_KEY,
-        JSON.stringify(remote.favoriteMatchIds)
-      );
-    } catch {
-      // Ignore storage errors
-    }
-  }, []);
-
-  // Subscribe to Firebase Auth
-  useEffect(() => {
-    const unsub = subscribeToAuth((user) => {
-      setAuthUser(user);
-      setAuthReady(true);
-    });
-    return () => unsub();
-  }, []);
-
-  const authVerified = isFirebaseUserVerified(authUser);
-
-  // Subscribe to user's saved daily archives once authenticated and verified
-  useEffect(() => {
-    if (!authReady || !authUser || !authVerified) {
-      setArchives([]);
-      return;
-    }
-    const unsub = subscribeUserArchives(authUser.uid, (list) => {
-      setArchives(list);
-      setSelectedArchiveDateKey((prev) => {
-        if (prev && list.some((item) => item.dateKey === prev)) return prev;
-        return list[0]?.dateKey ?? null;
-      });
-    });
-    return () => unsub();
-  }, [authReady, authUser, authVerified]);
-
-  // Subscribe to cross-device user preferences once authenticated and verified
-  useEffect(() => {
-    if (!authReady || !authUser || !authVerified) {
-      cloudPrefsLoadedRef.current = false;
-      cloudPrefsExistsRef.current = false;
-      lastSyncedPrefsHashRef.current = '';
-      setPrefsSyncStatus('idle');
-      return;
-    }
-
-    let cancelled = false;
-    cloudPrefsLoadedRef.current = false;
-    setPrefsSyncStatus('syncing');
-
-    const unsub = subscribeUserPreferences(
-      authUser.uid,
-      (remotePrefs) => {
-        if (cancelled) return;
-
-        if (!remotePrefs) {
-          cloudPrefsExistsRef.current = false;
-          const initialPayload = currentLocalPrefsRef.current;
-          const initialHash = computePreferencesHash(initialPayload);
-          lastSyncedPrefsHashRef.current = initialHash;
-          cloudPrefsLoadedRef.current = true;
-
-          void saveUserPreferences(authUser.uid, initialPayload, false)
-            .then(() => {
-              if (cancelled) return;
-              cloudPrefsExistsRef.current = true;
-              setPrefsSyncStatus('synced');
-            })
-            .catch((err) => {
-              if (cancelled) return;
-              console.error('Preferences bootstrap error:', err);
-              setPrefsSyncStatus('error');
-            });
-          return;
-        }
-
-        cloudPrefsExistsRef.current = true;
-        const remoteHash = computePreferencesHash(remotePrefs);
-        if (remoteHash !== lastSyncedPrefsHashRef.current) {
-          lastSyncedPrefsHashRef.current = remoteHash;
-          applyRemotePreferencesToState(remotePrefs);
-        }
-        cloudPrefsLoadedRef.current = true;
-        setPrefsSyncStatus('synced');
-      },
-      () => {
-        if (!cancelled) {
-          setPrefsSyncStatus('error');
-        }
-      }
-    );
-
-    return () => {
-      cancelled = true;
-      unsub();
-    };
-  }, [authReady, authUser, authVerified, applyRemotePreferencesToState]);
-
-  // Debounced auto-save of preference changes to Cloud Firestore
-  useEffect(() => {
-    if (!authReady || !authUser || !authVerified || !cloudPrefsLoadedRef.current) {
-      return;
-    }
-
-    const nextHash = computePreferencesHash(currentPrefsPayload);
-    if (nextHash === lastSyncedPrefsHashRef.current) return;
-
-    setPrefsSyncStatus('syncing');
-    const uid = authUser.uid;
-    const timer = setTimeout(() => {
-      void saveUserPreferences(uid, currentPrefsPayload, cloudPrefsExistsRef.current)
-        .then(() => {
-          cloudPrefsExistsRef.current = true;
-          lastSyncedPrefsHashRef.current = nextHash;
-          setPrefsSyncStatus('synced');
-        })
-        .catch((err) => {
-          console.error('Preferences sync error:', err);
-          setPrefsSyncStatus('error');
-        });
-    }, 450);
-
-    return () => clearTimeout(timer);
-  }, [authReady, authUser, authVerified, currentPrefsPayload]);
-
-  const handleForceSyncPreferences = useCallback(async () => {
-    if (!authUser || !authVerified) return;
-    setPrefsSyncStatus('syncing');
-    const payload = currentLocalPrefsRef.current;
-    const hash = computePreferencesHash(payload);
-    try {
-      await saveUserPreferences(authUser.uid, payload, cloudPrefsExistsRef.current);
-      cloudPrefsExistsRef.current = true;
-      lastSyncedPrefsHashRef.current = hash;
-      cloudPrefsLoadedRef.current = true;
-      setPrefsSyncStatus('synced');
-    } catch (err) {
-      console.error('Manual preferences sync error:', err);
-      setPrefsSyncStatus('error');
-    }
-  }, [authUser, authVerified]);
 
   const persistLeagueKeys = useCallback((next: Set<string>) => {
     try {
@@ -719,11 +483,9 @@ export default function App() {
         if (requestId !== loadRequestSeqRef.current) return;
 
         inFlightHydrationRef.current.clear();
+        hydrationRetriesRef.current.clear();
 
-        if (
-          !cloudPrefsExistsRef.current &&
-          localStorage.getItem(SELECTED_LEAGUES_STORAGE_KEY) === null
-        ) {
+        if (localStorage.getItem(SELECTED_LEAGUES_STORAGE_KEY) === null) {
           setSelectedLeagueKeys((prev) => {
             const next = new Set(prev);
             for (const m of data.matches) {
@@ -775,12 +537,8 @@ export default function App() {
       const clamped = clampDateKeyAroundToday(nextRawDateKey, freshToday);
       setSelectedDateKey(clamped);
       setSelectedMatchId(null);
-
-      if (activeTab === 'archive' && archives.some((a) => a.dateKey === clamped)) {
-        setSelectedArchiveDateKey(clamped);
-      }
     },
-    [activeTab, archives]
+    []
   );
 
   const handleSelectTab = (tab: ViewTab) => {
@@ -1010,15 +768,18 @@ export default function App() {
 
   // Priority hydration for visible matches in the user's checked leagues
   useEffect(() => {
-    if (activeTab === 'archive') return;
-
     const visibleSlice = filteredAndSortedMatches.slice(0, visibleLimit);
     const neededItems: MatchItem[] = [];
     const seenIds = new Set<string>();
 
+    const canHydrate = (m: MatchItem) =>
+      !m.hydrated &&
+      !inFlightHydrationRef.current.has(m.id) &&
+      (hydrationRetriesRef.current.get(m.id) ?? 0) < 2;
+
     if (selectedMatchId) {
       const sel = matches.find((m) => m.id === selectedMatchId);
-      if (sel && !sel.hydrated && !inFlightHydrationRef.current.has(sel.id)) {
+      if (sel && canHydrate(sel)) {
         neededItems.push(sel);
         seenIds.add(sel.id);
       }
@@ -1026,11 +787,7 @@ export default function App() {
 
     for (const m of visibleSlice) {
       if (neededItems.length >= 20) break;
-      if (
-        !m.hydrated &&
-        !seenIds.has(m.id) &&
-        !inFlightHydrationRef.current.has(m.id)
-      ) {
+      if (canHydrate(m) && !seenIds.has(m.id)) {
         neededItems.push(m);
         seenIds.add(m.id);
       }
@@ -1043,6 +800,10 @@ export default function App() {
     const timer = setTimeout(async () => {
       for (const id of neededIds) {
         inFlightHydrationRef.current.add(id);
+        hydrationRetriesRef.current.set(
+          id,
+          (hydrationRetriesRef.current.get(id) ?? 0) + 1
+        );
       }
 
       try {
@@ -1071,179 +832,45 @@ export default function App() {
         const updatedMap = new Map(stabilized.map((m) => [m.id, m]));
         setMatches((prev) => prev.map((item) => updatedMap.get(item.id) ?? item));
       } catch {
+        // Retry allowed via finally cleanup below up to max 2 attempts
+      } finally {
         for (const id of neededIds) {
           inFlightHydrationRef.current.delete(id);
         }
       }
-    }, 150);
+    }, 120);
 
     return () => clearTimeout(timer);
   }, [
-    activeTab,
     filteredAndSortedMatches,
     visibleLimit,
     selectedMatchId,
     matches,
     selectedDateKey,
     dayOffset,
-  ]);
-
-  // End-of-Day Cloud Archive Handler
-  const handleArchiveCurrentDay = useCallback(async () => {
-    const targetMatches =
-      activeTab === 'archive' ? matchesInLeagueScope : filteredAndSortedMatches;
-    if (!dateKey || targetMatches.length === 0) return;
-
-    setArchiveBanner(null);
-    setIsArchivingDay(true);
-
-    try {
-      let currentUser = authUser;
-      if (!currentUser) {
-        setArchiveProgressText('Accesso Google in corso...');
-        currentUser = await signInWithGoogle();
-      }
-
-      if (!isFirebaseUserVerified(currentUser)) {
-        setArchiveBanner({
-          type: 'error',
-          message:
-            'Verifica prima la tua email dal link ricevuto nella casella di posta (apri il menu "Verifica" in alto) per attivare il salvataggio Cloud.',
-        });
-        return;
-      }
-
-      const result = await saveDailyArchiveToCloud({
-        userUid: currentUser.uid,
-        dateKey,
-        dateLabel: dateLabel || dateKey,
-        dayOffset,
-        matchesToSave: targetMatches,
-        onProgress: setArchiveProgressText,
-      });
-
-      setSelectedArchiveDateKey(dateKey);
-      setArchiveBanner({
-        type: 'success',
-        message: `Giornata ${dateKey} archiviata (${result.savedCount} partite salvate${
-          result.lockedFinishedSkipped > 0
-            ? `, ${result.lockedFinishedSkipped} finali già bloccati`
-            : ''
-        }).`,
-        savedDateKey: dateKey,
-      });
-    } catch (error) {
-      console.error('Archive error:', error);
-      const rawErr = error instanceof Error ? error.message : String(error);
-      const isUnauthorizedDomain = rawErr.includes('unauthorized-domain');
-      const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
-      const msg = rawErr.includes('Quota exceeded')
-        ? 'Quota giornaliera Firestore raggiunta. Riprova domani oppure usa il pulsante CSV.'
-        : isUnauthorizedDomain
-          ? `Dominio "${currentHost}" non autorizzato in Firebase Authentication (Impostazioni → Domini autorizzati).`
-          : rawErr.includes('popup-blocked')
-            ? 'Il browser ha bloccato il popup di accesso Google. Consenti i popup per questo sito e riprova.'
-            : rawErr.includes('popup-closed-by-user')
-              ? 'Accesso Google annullato. Puoi comunque scaricare subito il file CSV.'
-              : rawErr.includes('Missing or insufficient permissions') ||
-                  rawErr.includes('permission-denied')
-                ? (() => {
-                    let opDetail = '';
-                    try {
-                      const parsed = JSON.parse(rawErr) as { operationType?: string };
-                      if (parsed?.operationType) {
-                        opDetail = ` (${parsed.operationType})`;
-                      }
-                    } catch {
-                      // Ignore non-JSON error text
-                    }
-                    return `Permessi Firestore insufficienti${opDetail}. Ricarica la pagina o esci e rientra con Google, poi riprova.`;
-                  })()
-                : rawErr.includes('client is offline') || rawErr.includes('unavailable')
-                  ? 'Connessione a Cloud Firestore momentaneamente non disponibile. Riprova tra qualche secondo.'
-                  : 'Impossibile completare il salvataggio Cloud in questo momento.';
-      setCopiedBannerDomain(false);
-      setArchiveBanner({
-        type: 'error',
-        message: msg,
-        unauthorizedDomain: isUnauthorizedDomain ? currentHost : undefined,
-      });
-    } finally {
-      setIsArchivingDay(false);
-      setArchiveProgressText(null);
-    }
-  }, [
-    activeTab,
-    matchesInLeagueScope,
-    filteredAndSortedMatches,
-    dateKey,
-    dateLabel,
-    dayOffset,
-    authUser,
+    captureAndApplyPreMatchFreeze,
   ]);
 
   const handleQuickExportCsv = useCallback(async () => {
     if (filteredAndSortedMatches.length === 0) return;
-    const hydrated = await hydrateMatchesBeforeArchive(
+    const hydrated = await hydrateMatchesForExport(
       filteredAndSortedMatches.slice(0, 300),
       dayOffset,
-      undefined,
       dateKey
     );
-    const records = hydrated.map((m) =>
-      matchItemToArchivedRecord('local_export', dateKey || 'oggi', m)
-    );
-    exportArchivedRecordsToCSV(dateKey || 'oggi', records);
+    exportMatchesToCSV(dateKey || 'oggi', hydrated, 'quotappg_partite');
   }, [filteredAndSortedMatches, dayOffset, dateKey]);
 
   const handleExportFavoritesCsv = useCallback(async () => {
     const favMatches = matches.filter((m) => favorites.has(m.id));
     if (favMatches.length === 0) return;
-    const hydrated = await hydrateMatchesBeforeArchive(
+    const hydrated = await hydrateMatchesForExport(
       favMatches.slice(0, 300),
       dayOffset,
-      undefined,
       dateKey
     );
-    const records = hydrated.map((m) =>
-      matchItemToArchivedRecord('local_export', dateKey || 'oggi', m)
-    );
-    exportArchivedRecordsToCSV(
-      dateKey || 'oggi',
-      records,
-      'quotappg_preferiti'
-    );
+    exportMatchesToCSV(dateKey || 'oggi', hydrated, 'quotappg_preferiti');
   }, [matches, favorites, dayOffset, dateKey]);
-
-  const handleSyncDayResults = useCallback(
-    async (archive: DailyArchiveRecord, existingMatches: ArchivedMatchRecord[]) => {
-      if (!authUser) return;
-      setIsSyncingResults(true);
-      setArchiveProgressText('Sincronizzazione risultati finali...');
-      try {
-        const res = await syncArchivedDayResults({
-          userUid: authUser.uid,
-          archive,
-          existingMatches,
-          onProgress: setArchiveProgressText,
-        });
-        setArchiveBanner({
-          type: 'success',
-          message: `Sincronizzazione completata: ${res.newlyFinishedCount} nuovi risultati finali consolidati su ${res.updatedCount} partite verificate.`,
-        });
-      } catch (error) {
-        console.error('Sync results error:', error);
-        setArchiveBanner({
-          type: 'error',
-          message: 'Errore durante la sincronizzazione dei risultati finali.',
-        });
-      } finally {
-        setIsSyncingResults(false);
-        setArchiveProgressText(null);
-      }
-    },
-    [authUser]
-  );
 
   const selectedMatch = useMemo(
     () => matches.find((m) => m.id === selectedMatchId) ?? null,
@@ -1283,59 +910,12 @@ export default function App() {
         todayDateKey={todayDateKey}
         onSelectDateKey={handleSelectDateKey}
         favoritesCount={statsSummary.favInDayCount}
-        archivesCount={archives.length}
         isLoading={isLoading}
         isRefreshing={isRefreshing}
         onRefresh={() => void loadMatches(selectedDateKey, true)}
-        authUser={authUser}
-        authReady={authReady}
-        prefsSyncStatus={prefsSyncStatus}
-        onSignIn={async () => {
-          await signInWithGoogle();
-        }}
-        onSignOut={async () => {
-          await signOutGoogle();
-        }}
-        onForceSyncNow={handleForceSyncPreferences}
       />
 
-      {activeTab === 'archive' ? (
-        <ArchiveView
-          user={authUser}
-          authReady={authReady}
-          archives={archives}
-          selectedDateKey={selectedArchiveDateKey}
-          onSelectDateKey={setSelectedArchiveDateKey}
-          onSignIn={async () => {
-            await signInWithGoogle();
-          }}
-          onSignOut={async () => {
-            await signOutGoogle();
-          }}
-          currentDayKey={dateKey}
-          currentDayLabel={dateLabel}
-          currentDayMatchesCount={matchesInLeagueScope.length}
-          currentDayMatches={matchesInLeagueScope}
-          isArchivingCurrentDay={isArchivingDay}
-          archiveProgressText={archiveProgressText}
-          onArchiveCurrentDay={handleArchiveCurrentDay}
-          onSyncDayResults={handleSyncDayResults}
-          isSyncingResults={isSyncingResults}
-          onSaveNotes={async (dKey, notes) => {
-            if (!authUser) return;
-            await updateArchiveNotes(authUser.uid, dKey, notes);
-          }}
-          onDeleteArchive={async (dKey) => {
-            if (!authUser) return;
-            await deleteArchivedDay(authUser.uid, dKey);
-          }}
-          isDark={isDark}
-          onToggleTheme={handleToggleTheme}
-          hideResults={hideResults}
-          onToggleHideResults={handleToggleHideResults}
-        />
-      ) : (
-        <div className="flex-1 flex max-w-[1640px] w-full mx-auto">
+      <div className="flex-1 flex max-w-[1640px] w-full mx-auto">
           <LeagueSidebar
             allDayMatches={matches}
             selectedLeagueKeys={selectedLeagueKeys}
@@ -1412,75 +992,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Archive Feedback Banner */}
-            {archiveBanner && (
-              <div
-                className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 border rounded-md text-xs ${
-                  archiveBanner.type === 'success'
-                    ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
-                    : 'bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
-                }`}
-              >
-                <div className="space-y-0.5 min-w-0">
-                  <div>{archiveBanner.message}</div>
-                  {archiveBanner.unauthorizedDomain && (
-                    <div className="text-[11px] text-rose-700 dark:text-rose-300">
-                      Aggiungi <code className="font-mono font-semibold px-1 py-0.2 bg-white/80 dark:bg-slate-900/80 rounded">{archiveBanner.unauthorizedDomain}</code> su Firebase Console → Authentication → Impostazioni → Domini autorizzati.
-                    </div>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {archiveBanner.unauthorizedDomain && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!archiveBanner.unauthorizedDomain) return;
-                          void navigator.clipboard
-                            ?.writeText(archiveBanner.unauthorizedDomain)
-                            .then(() => {
-                              setCopiedBannerDomain(true);
-                              setTimeout(() => setCopiedBannerDomain(false), 2000);
-                            });
-                        }}
-                        className="px-2.5 py-0.5 font-semibold bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 rounded hover:bg-rose-100 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        {copiedBannerDomain ? 'Copiato ✓' : 'Copia dominio'}
-                      </button>
-                      <a
-                        href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="px-2.5 py-0.5 font-semibold bg-rose-700 text-white rounded hover:bg-rose-800 dark:bg-rose-600 dark:hover:bg-rose-500"
-                      >
-                        Apri Firebase Auth →
-                      </a>
-                    </>
-                  )}
-                  {archiveBanner.savedDateKey && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedArchiveDateKey(archiveBanner.savedDateKey ?? null);
-                        setActiveTab('archive');
-                        setArchiveBanner(null);
-                      }}
-                      className="px-2.5 py-0.5 font-semibold bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 rounded hover:bg-emerald-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      Apri Archivio →
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setArchiveBanner(null)}
-                    className="px-1.5 py-0.5 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-                  >
-                    Chiudi
-                  </button>
-                </div>
-              </div>
-            )}
-
             {/* Error Banner */}
             {errorMessage && (
               <div className="flex items-center justify-between gap-3 px-3 py-2 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 rounded-md text-xs text-rose-800 dark:text-rose-200">
@@ -1522,9 +1033,6 @@ export default function App() {
               onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
               shownCount={filteredAndSortedMatches.length}
               totalInActiveLeagues={matchesInLeagueScope.length}
-              onArchiveDay={() => void handleArchiveCurrentDay()}
-              isArchivingDay={isArchivingDay}
-              archiveProgressText={archiveProgressText}
               onQuickExportCsv={() => void handleQuickExportCsv()}
               favoritesInDayCount={statsSummary.favInDayCount}
               onExportFavoritesCsv={() => void handleExportFavoritesCsv()}
@@ -1564,13 +1072,12 @@ export default function App() {
             {/* Quiet Footer */}
             <footer className="pt-1 pb-4 text-[11px] text-slate-400 dark:text-slate-500 flex flex-wrap items-center justify-between gap-2">
               <span>
-                QuotaPPG · PPG Overall e U5 Casa/Away da Flashscore · Asian Handicap Pinnacle da AsianTrend · Archivio Cloud.
+                QuotaPPG · PPG Overall e U5 Casa/Away da Flashscore · Asian Handicap Pinnacle da AsianTrend.
               </span>
               <span>Clicca su una partita per aprire la scheda completa con classifica e quote.</span>
             </footer>
           </main>
         </div>
-      )}
 
       {/* Match Detail Slide-Over Drawer */}
       <MatchDetailDrawer
@@ -1581,6 +1088,8 @@ export default function App() {
         onClose={() => setSelectedMatchId(null)}
         hideResults={hideResults}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

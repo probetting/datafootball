@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Archive,
   ChevronDown,
   Download,
   Eye,
@@ -45,9 +44,6 @@ interface MatchToolbarProps {
   onOpenMobileSidebar: () => void;
   shownCount: number;
   totalInActiveLeagues: number;
-  onArchiveDay: () => void;
-  isArchivingDay: boolean;
-  archiveProgressText: string | null;
   onQuickExportCsv: () => void;
   favoritesInDayCount: number;
   onExportFavoritesCsv: () => void;
@@ -83,9 +79,6 @@ export function MatchToolbar({
   onOpenMobileSidebar,
   shownCount,
   totalInActiveLeagues,
-  onArchiveDay,
-  isArchivingDay,
-  archiveProgressText,
   onQuickExportCsv,
   favoritesInDayCount,
   onExportFavoritesCsv,
@@ -509,26 +502,11 @@ export function MatchToolbar({
           </button>
         )}
 
-        {/* Right Side: Match Counter, Archive, CSV (All & Favorites) & Dark Mode Switch */}
+        {/* Right Side: Match Counter, CSV (All & Favorites) & Dark Mode Switch */}
         <div className="flex items-center gap-1.5 ml-auto shrink-0">
           <span className="hidden md:inline font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 mr-1 whitespace-nowrap">
             {shownCount}/{totalInActiveLeagues}
           </span>
-
-          <button
-            type="button"
-            disabled={isArchivingDay || shownCount === 0}
-            onClick={onArchiveDay}
-            title="Conserva risultati, PPG e quote della giornata nell'Archivio Cloud"
-            className="inline-flex items-center gap-1.5 px-2.5 h-8 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-50 rounded transition-colors whitespace-nowrap cursor-pointer"
-          >
-            <Archive className="w-3.5 h-3.5" />
-            <span>
-              {isArchivingDay
-                ? archiveProgressText || 'Salvo...'
-                : 'Conserva Giornata'}
-            </span>
-          </button>
 
           <button
             type="button"
