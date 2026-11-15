@@ -4,14 +4,11 @@ import {
   Archive,
   Check,
   ChevronDown,
-  Copy,
   Download,
-  ExternalLink,
   Eye,
   EyeOff,
   FileJson,
   Lock,
-  LogIn,
   LogOut,
   Moon,
   RefreshCw,
@@ -22,7 +19,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { FIREBASE_PROJECT_ID } from '../lib/firebase';
+import { isFirebaseUserVerified } from '../lib/firebase';
+import { PinAccountSettings, PinLoginForm } from './PinAuthSection';
 import type {
   ArchivedMatchRecord,
   DailyArchiveRecord,
@@ -112,45 +110,6 @@ export function ArchiveView({
   const [notesSavedToast, setNotesSavedToast] = useState<boolean>(false);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
-  const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
-  const [authError, setAuthError] = useState<{
-    message: string;
-    unauthorizedDomain?: string;
-  } | null>(null);
-  const [copiedDomain, setCopiedDomain] = useState<boolean>(false);
-
-  const handleSignInClick = async () => {
-    setAuthError(null);
-    setCopiedDomain(false);
-    setIsSigningIn(true);
-    try {
-      await onSignIn();
-    } catch (error) {
-      const rawErr = error instanceof Error ? error.message : String(error);
-      const host = typeof window !== 'undefined' ? window.location.hostname : '';
-      if (rawErr.includes('unauthorized-domain')) {
-        setAuthError({
-          message: `Il dominio "${host}" non è autorizzato in Firebase Authentication.`,
-          unauthorizedDomain: host,
-        });
-      } else if (rawErr.includes('popup-blocked')) {
-        setAuthError({
-          message:
-            'Il browser ha bloccato il popup di accesso Google. Consenti i popup per questo sito e riprova.',
-        });
-      } else if (rawErr.includes('popup-closed-by-user')) {
-        setAuthError({
-          message: 'Accesso Google annullato. Puoi comunque scaricare subito il file CSV.',
-        });
-      } else {
-        setAuthError({
-          message: 'Impossibile completare l’accesso con Google in questo momento.',
-        });
-      }
-    } finally {
-      setIsSigningIn(false);
-    }
-  };
 
   useEffect(() => {
     if (!filtersOpen) return;
@@ -405,83 +364,20 @@ export function ArchiveView({
             {themeToggleButton}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 pt-1">
-            <button
-              type="button"
-              disabled={isSigningIn}
-              onClick={() => void handleSignInClick()}
-              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 rounded-md transition-colors cursor-pointer"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>
-                {isSigningIn
-                  ? 'Accesso Google in corso...'
-                  : 'Accedi con Google per attivare l’Archivio Cloud'}
-              </span>
-            </button>
+          <div className="max-w-sm pt-1 space-y-3">
+            <PinLoginForm onSignInGoogle={onSignIn} />
 
             {currentDayMatchesCount > 0 && (
               <button
                 type="button"
                 onClick={handleExportCurrentSnapshotCsv}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Scarica CSV Giornata ({currentDayMatchesCount} match)</span>
               </button>
             )}
           </div>
-
-          {authError && (
-            <div className="p-3.5 rounded-md border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 text-xs text-rose-800 dark:text-rose-200 space-y-2">
-              <div className="font-semibold">{authError.message}</div>
-              {authError.unauthorizedDomain && (
-                <>
-                  <p className="text-[11px] text-rose-700 dark:text-rose-300 leading-relaxed">
-                    Per abilitare il login anche da questo indirizzo (es. Vercel o dominio personalizzato),
-                    apri Firebase Console → <strong>Authentication → Impostazioni → Domini autorizzati</strong> e
-                    aggiungi <code className="font-mono font-semibold px-1 py-0.2 bg-white/80 dark:bg-slate-900/80 rounded">{authError.unauthorizedDomain}</code>.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!authError.unauthorizedDomain) return;
-                        void navigator.clipboard
-                          ?.writeText(authError.unauthorizedDomain)
-                          .then(() => {
-                            setCopiedDomain(true);
-                            setTimeout(() => setCopiedDomain(false), 2000);
-                          });
-                      }}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700 rounded hover:bg-rose-100 dark:hover:bg-slate-800 cursor-pointer"
-                    >
-                      {copiedDomain ? (
-                        <>
-                          <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                          <span>Dominio copiato</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3 h-3" />
-                          <span>Copia dominio ({authError.unauthorizedDomain})</span>
-                        </>
-                      )}
-                    </button>
-                    <a
-                      href={`https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold bg-rose-700 text-white rounded hover:bg-rose-800 dark:bg-rose-600 dark:hover:bg-rose-500"
-                    >
-                      <span>Apri Domini autorizzati Firebase</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
         </div>
       </main>
     );
@@ -512,10 +408,12 @@ export function ArchiveView({
             </button>
           </div>
 
+          <PinAccountSettings user={user} compact />
+
           {currentDayKey && currentDayMatchesCount > 0 && (
             <button
               type="button"
-              disabled={isArchivingCurrentDay}
+              disabled={isArchivingCurrentDay || !isFirebaseUserVerified(user)}
               onClick={() => void onArchiveCurrentDay()}
               className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-60 rounded transition-colors cursor-pointer"
             >

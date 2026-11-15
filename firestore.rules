@@ -398,5 +398,103 @@ service cloud.firestore {
           existing().ownerId == request.auth.uid;
       }
     }
+
+    // Validation Blueprint: UserPreferences
+    function isValidUserPreferences(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'selectedLeagueKeys',
+          'onlyCheckedLeagues',
+          'ppgMode',
+          'theme',
+          'hideResults',
+          'groupByLeague',
+          'favoriteMatchIds',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'selectedLeagueKeys',
+          'onlyCheckedLeagues',
+          'ppgMode',
+          'theme',
+          'hideResults',
+          'groupByLeague',
+          'favoriteMatchIds',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId == userId &&
+        data.selectedLeagueKeys is list &&
+        data.selectedLeagueKeys.size() <= 500 &&
+        (
+          data.selectedLeagueKeys.size() == 0 ||
+          (
+            data.selectedLeagueKeys[0] is string &&
+            data.selectedLeagueKeys[0].size() >= 1 &&
+            data.selectedLeagueKeys[0].size() <= 160
+          )
+        ) &&
+        data.onlyCheckedLeagues is bool &&
+        isBoundedString(data.ppgMode, 5, 10) &&
+        data.ppgMode in ['overall', 'split'] &&
+        isBoundedString(data.theme, 4, 8) &&
+        data.theme in ['light', 'dark'] &&
+        data.hideResults is bool &&
+        data.groupByLeague is bool &&
+        data.favoriteMatchIds is list &&
+        data.favoriteMatchIds.size() <= 400 &&
+        (
+          data.favoriteMatchIds.size() == 0 ||
+          (
+            data.favoriteMatchIds[0] is string &&
+            data.favoriteMatchIds[0].size() >= 1 &&
+            data.favoriteMatchIds[0].size() <= 128
+          )
+        ) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Collection 3: UserPreferences (Cross-Device Settings Sync)
+    match /users/{userId}/preferences/{prefId} {
+      allow get: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        prefId == 'app' &&
+        (resource == null || existing().ownerId == request.auth.uid);
+
+      allow create: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        prefId == 'app' &&
+        isValidUserPreferences(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        prefId == 'app' &&
+        isValidUserPreferences(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'selectedLeagueKeys',
+          'onlyCheckedLeagues',
+          'ppgMode',
+          'theme',
+          'hideResults',
+          'groupByLeague',
+          'favoriteMatchIds',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner(userId) &&
+        isValidId(userId) &&
+        prefId == 'app' &&
+        existing().ownerId == request.auth.uid;
+    }
   }
 }

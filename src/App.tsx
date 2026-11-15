@@ -12,6 +12,7 @@ import { MatchDetailDrawer } from './components/MatchDetailDrawer';
 import { ArchiveView } from './components/ArchiveView';
 import {
   FIREBASE_PROJECT_ID,
+  isFirebaseUserVerified,
   signInWithGoogle,
   signOutGoogle,
   subscribeToAuth,
@@ -26,6 +27,14 @@ import {
   syncArchivedDayResults,
   updateArchiveNotes,
 } from './services/archiveService';
+import {
+  computePreferencesHash,
+  sanitizeUserPreferences,
+  saveUserPreferences,
+  subscribeUserPreferences,
+  type PreferencesSyncStatus,
+  type SyncedUserPreferences,
+} from './services/preferencesService';
 import type {
   ArchivedMatchRecord,
   DailyArchiveRecord,
@@ -55,6 +64,8 @@ import {
 const FAVORITES_STORAGE_KEY = 'quotappg_favorites_v1';
 const PPG_MODE_STORAGE_KEY = 'quotappg_ppg_mode_v1';
 const SELECTED_LEAGUES_STORAGE_KEY = 'quotappg_selected_leagues_v1';
+const ONLY_CHECKED_LEAGUES_STORAGE_KEY = 'quotappg_only_checked_leagues_v1';
+const GROUP_BY_LEAGUE_STORAGE_KEY = 'quotappg_group_by_league_v1';
 const THEME_STORAGE_KEY = 'quotappg_theme_v1';
 const HIDE_RESULTS_STORAGE_KEY = 'quotappg_hide_results_v1';
 
@@ -156,7 +167,14 @@ export default function App() {
     return new Set(DEFAULT_SELECTED_LEAGUE_KEYS);
   });
 
-  const [onlyCheckedLeagues, setOnlyCheckedLeagues] = useState<boolean>(true);
+  const [onlyCheckedLeagues, setOnlyCheckedLeagues] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(ONLY_CHECKED_LEAGUES_STORAGE_KEY);
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
 
   // Search & Analytical Filter states
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -173,7 +191,14 @@ export default function App() {
   const [minDiff, setMinDiff] = useState<number>(0);
   const [oddsFilter, setOddsFilter] = useState<OddsRangeFilter>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [groupByLeague, setGroupByLeague] = useState<boolean>(true);
+  const [groupByLeague, setGroupByLeague] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(GROUP_BY_LEAGUE_STORAGE_KEY);
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
 
   // Sorting & Pagination
   const [sortField, setSortField] = useState<SortField>('league');
@@ -196,8 +221,88 @@ export default function App() {
     }
   });
 
+  const [prefsSyncStatus, setPrefsSyncStatus] = useState<PreferencesSyncStatus>('idle');
+  const cloudPrefsLoadedRef = useRef<boolean>(false);
+  const cloudPrefsExistsRef = useRef<boolean>(false);
+  const lastSyncedPrefsHashRef = useRef<string>('');
+
   const inFlightHydrationRef = useRef<Set<string>>(new Set());
   const loadRequestSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ONLY_CHECKED_LEAGUES_STORAGE_KEY, onlyCheckedLeagues ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [onlyCheckedLeagues]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(GROUP_BY_LEAGUE_STORAGE_KEY, groupByLeague ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [groupByLeague]);
+
+  const currentPrefsPayload = useMemo<SyncedUserPreferences>(
+    () =>
+      sanitizeUserPreferences({
+        selectedLeagueKeys: Array.from(selectedLeagueKeys),
+        onlyCheckedLeagues,
+        ppgMode,
+        theme: isDark ? 'dark' : 'light',
+        hideResults,
+        groupByLeague,
+        favoriteMatchIds: Array.from(favorites),
+      }),
+    [
+      selectedLeagueKeys,
+      onlyCheckedLeagues,
+      ppgMode,
+      isDark,
+      hideResults,
+      groupByLeague,
+      favorites,
+    ]
+  );
+
+  const currentLocalPrefsRef = useRef<SyncedUserPreferences>(currentPrefsPayload);
+  currentLocalPrefsRef.current = currentPrefsPayload;
+
+  const applyRemotePreferencesToState = useCallback((remote: SyncedUserPreferences) => {
+    setSelectedLeagueKeys(new Set(remote.selectedLeagueKeys));
+    setOnlyCheckedLeagues(remote.onlyCheckedLeagues);
+    setPPGMode(remote.ppgMode);
+    setIsDark(remote.theme === 'dark');
+    setHideResults(remote.hideResults);
+    setGroupByLeague(remote.groupByLeague);
+    setFavorites(new Set(remote.favoriteMatchIds));
+
+    try {
+      localStorage.setItem(
+        SELECTED_LEAGUES_STORAGE_KEY,
+        JSON.stringify(remote.selectedLeagueKeys)
+      );
+      localStorage.setItem(
+        ONLY_CHECKED_LEAGUES_STORAGE_KEY,
+        remote.onlyCheckedLeagues ? '1' : '0'
+      );
+      localStorage.setItem(PPG_MODE_STORAGE_KEY, remote.ppgMode);
+      localStorage.setItem(THEME_STORAGE_KEY, remote.theme);
+      localStorage.setItem(HIDE_RESULTS_STORAGE_KEY, remote.hideResults ? '1' : '0');
+      localStorage.setItem(
+        GROUP_BY_LEAGUE_STORAGE_KEY,
+        remote.groupByLeague ? '1' : '0'
+      );
+      localStorage.setItem(
+        FAVORITES_STORAGE_KEY,
+        JSON.stringify(remote.favoriteMatchIds)
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   // Subscribe to Firebase Auth
   useEffect(() => {
@@ -208,9 +313,11 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Subscribe to user's saved daily archives once authenticated
+  const authVerified = isFirebaseUserVerified(authUser);
+
+  // Subscribe to user's saved daily archives once authenticated and verified
   useEffect(() => {
-    if (!authReady || !authUser) {
+    if (!authReady || !authUser || !authVerified) {
       setArchives([]);
       return;
     }
@@ -222,7 +329,113 @@ export default function App() {
       });
     });
     return () => unsub();
-  }, [authReady, authUser]);
+  }, [authReady, authUser, authVerified]);
+
+  // Subscribe to cross-device user preferences once authenticated and verified
+  useEffect(() => {
+    if (!authReady || !authUser || !authVerified) {
+      cloudPrefsLoadedRef.current = false;
+      cloudPrefsExistsRef.current = false;
+      lastSyncedPrefsHashRef.current = '';
+      setPrefsSyncStatus('idle');
+      return;
+    }
+
+    let cancelled = false;
+    cloudPrefsLoadedRef.current = false;
+    setPrefsSyncStatus('syncing');
+
+    const unsub = subscribeUserPreferences(
+      authUser.uid,
+      (remotePrefs) => {
+        if (cancelled) return;
+
+        if (!remotePrefs) {
+          cloudPrefsExistsRef.current = false;
+          const initialPayload = currentLocalPrefsRef.current;
+          const initialHash = computePreferencesHash(initialPayload);
+          lastSyncedPrefsHashRef.current = initialHash;
+          cloudPrefsLoadedRef.current = true;
+
+          void saveUserPreferences(authUser.uid, initialPayload, false)
+            .then(() => {
+              if (cancelled) return;
+              cloudPrefsExistsRef.current = true;
+              setPrefsSyncStatus('synced');
+            })
+            .catch((err) => {
+              if (cancelled) return;
+              console.error('Preferences bootstrap error:', err);
+              setPrefsSyncStatus('error');
+            });
+          return;
+        }
+
+        cloudPrefsExistsRef.current = true;
+        const remoteHash = computePreferencesHash(remotePrefs);
+        if (remoteHash !== lastSyncedPrefsHashRef.current) {
+          lastSyncedPrefsHashRef.current = remoteHash;
+          applyRemotePreferencesToState(remotePrefs);
+        }
+        cloudPrefsLoadedRef.current = true;
+        setPrefsSyncStatus('synced');
+      },
+      () => {
+        if (!cancelled) {
+          setPrefsSyncStatus('error');
+        }
+      }
+    );
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [authReady, authUser, authVerified, applyRemotePreferencesToState]);
+
+  // Debounced auto-save of preference changes to Cloud Firestore
+  useEffect(() => {
+    if (!authReady || !authUser || !authVerified || !cloudPrefsLoadedRef.current) {
+      return;
+    }
+
+    const nextHash = computePreferencesHash(currentPrefsPayload);
+    if (nextHash === lastSyncedPrefsHashRef.current) return;
+
+    setPrefsSyncStatus('syncing');
+    const uid = authUser.uid;
+    const timer = setTimeout(() => {
+      void saveUserPreferences(uid, currentPrefsPayload, cloudPrefsExistsRef.current)
+        .then(() => {
+          cloudPrefsExistsRef.current = true;
+          lastSyncedPrefsHashRef.current = nextHash;
+          setPrefsSyncStatus('synced');
+        })
+        .catch((err) => {
+          console.error('Preferences sync error:', err);
+          setPrefsSyncStatus('error');
+        });
+    }, 450);
+
+    return () => clearTimeout(timer);
+  }, [authReady, authUser, authVerified, currentPrefsPayload]);
+
+  const handleForceSyncPreferences = useCallback(async () => {
+    if (!authUser || !authVerified) return;
+    setPrefsSyncStatus('syncing');
+    const payload = currentLocalPrefsRef.current;
+    const hash = computePreferencesHash(payload);
+    try {
+      await saveUserPreferences(authUser.uid, payload, cloudPrefsExistsRef.current);
+      cloudPrefsExistsRef.current = true;
+      lastSyncedPrefsHashRef.current = hash;
+      cloudPrefsLoadedRef.current = true;
+      setPrefsSyncStatus('synced');
+    } catch (err) {
+      console.error('Manual preferences sync error:', err);
+      setPrefsSyncStatus('error');
+    }
+  }, [authUser, authVerified]);
 
   const persistLeagueKeys = useCallback((next: Set<string>) => {
     try {
@@ -346,7 +559,10 @@ export default function App() {
 
         inFlightHydrationRef.current.clear();
 
-        if (localStorage.getItem(SELECTED_LEAGUES_STORAGE_KEY) === null) {
+        if (
+          !cloudPrefsExistsRef.current &&
+          localStorage.getItem(SELECTED_LEAGUES_STORAGE_KEY) === null
+        ) {
           setSelectedLeagueKeys((prev) => {
             const next = new Set(prev);
             for (const m of data.matches) {
@@ -716,6 +932,15 @@ export default function App() {
         currentUser = await signInWithGoogle();
       }
 
+      if (!isFirebaseUserVerified(currentUser)) {
+        setArchiveBanner({
+          type: 'error',
+          message:
+            'Verifica prima la tua email dal link ricevuto nella casella di posta (apri il menu "Verifica" in alto) per attivare il salvataggio Cloud.',
+        });
+        return;
+      }
+
       const result = await saveDailyArchiveToCloud({
         userUid: currentUser.uid,
         dateKey,
@@ -886,6 +1111,16 @@ export default function App() {
         isLoading={isLoading}
         isRefreshing={isRefreshing}
         onRefresh={() => void loadMatches(selectedDateKey, true)}
+        authUser={authUser}
+        authReady={authReady}
+        prefsSyncStatus={prefsSyncStatus}
+        onSignIn={async () => {
+          await signInWithGoogle();
+        }}
+        onSignOut={async () => {
+          await signOutGoogle();
+        }}
+        onForceSyncNow={handleForceSyncPreferences}
       />
 
       {activeTab === 'archive' ? (

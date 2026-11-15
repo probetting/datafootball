@@ -324,6 +324,76 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Impostazioni personali dell'utente sincronizzate su tutti i dispositivi (leghe selezionate, modalità PPG, tema, modalità backtest e match preferiti).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID Firebase dell'utente proprietario.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "selectedLeagueKeys": {
+          "type": "array",
+          "description": "Elenco delle chiavi campionato selezionate nella sidebar."
+        },
+        "onlyCheckedLeagues": {
+          "type": "boolean",
+          "description": "Indica se mostrare solo i campionati selezionati."
+        },
+        "ppgMode": {
+          "type": "string",
+          "description": "Modalità predefinita di calcolo PPG nei filtri.",
+          "enum": ["overall", "split"],
+          "minLength": 5,
+          "maxLength": 10
+        },
+        "theme": {
+          "type": "string",
+          "description": "Tema dell'interfaccia utente.",
+          "enum": ["light", "dark"],
+          "minLength": 4,
+          "maxLength": 8
+        },
+        "hideResults": {
+          "type": "boolean",
+          "description": "Stato della modalità Backtest (nascondi risultati del giorno)."
+        },
+        "groupByLeague": {
+          "type": "boolean",
+          "description": "Raggruppa partite per campionato."
+        },
+        "favoriteMatchIds": {
+          "type": "array",
+          "description": "Elenco degli ID dei match contrassegnati come preferiti."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server di creazione delle preferenze."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server dell'ultimo aggiornamento delle preferenze."
+        }
+      },
+      "required": [
+        "ownerId",
+        "selectedLeagueKeys",
+        "onlyCheckedLeagues",
+        "ppgMode",
+        "theme",
+        "hideResults",
+        "groupByLeague",
+        "favoriteMatchIds",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -334,6 +404,10 @@
     "/users/{userId}/archives/{dateKey}/matches/{matchId}": {
       "schema": "ArchivedMatch",
       "description": "Partite archiviate per una specifica giornata con risultati finali, PPG e quote."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": "UserPreferences",
+      "description": "Impostazioni sincronizzate tra dispositivi per l'utente autenticato."
     }
   }
 }

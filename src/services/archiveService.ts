@@ -318,20 +318,18 @@ export async function saveDailyArchiveToCloud(params: {
   }
 
   const existingMatchesMap = new Map<string, ArchivedMatchRecord>();
-  if (existingArchiveSnap.exists()) {
-    try {
-      const q = query(
-        collection(db, 'users', userUid, 'archives', dateKey, 'matches'),
-        where('ownerId', '==', userUid)
-      );
-      const snap = await getDocs(q);
-      snap.forEach((docSnap) => {
-        const parsed = parseArchivedMatchDoc(docSnap.data());
-        existingMatchesMap.set(parsed.matchId, parsed);
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.LIST, matchesCollectionPath);
-    }
+  try {
+    const q = query(
+      collection(db, 'users', userUid, 'archives', dateKey, 'matches'),
+      where('ownerId', '==', userUid)
+    );
+    const snap = await getDocs(q);
+    snap.forEach((docSnap) => {
+      const parsed = parseArchivedMatchDoc(docSnap.data());
+      existingMatchesMap.set(parsed.matchId, parsed);
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, matchesCollectionPath);
   }
 
   // Merge existing archived matches with incoming matches (respecting Terminal State Locking on finished matches)
@@ -417,7 +415,8 @@ export async function saveDailyArchiveToCloud(params: {
     }
   }
 
-  // Step 3: Commit child ArchivedMatch creates & updates in batches of 40
+  // Step 3: Write child ArchivedMatch creates & updates as individual single-document requests
+  // (keeps each Firestore request well below the 1,000 security-rule expression limit per commit).
   const operations: Array<{
     mode: 'create' | 'update';
     rec: Omit<ArchivedMatchRecord, 'createdAtMs' | 'updatedAtMs'>;
@@ -426,72 +425,76 @@ export async function saveDailyArchiveToCloud(params: {
     ...toUpdate.map((rec) => ({ mode: 'update' as const, rec })),
   ];
 
-  const batchSize = 10;
-  for (let i = 0; i < operations.length; i += batchSize) {
-    const slice = operations.slice(i, i + batchSize);
+  const concurrency = 5;
+  for (let i = 0; i < operations.length; i += concurrency) {
+    const slice = operations.slice(i, i + concurrency);
     onProgress?.(
       `Archiviazione partite (${Math.min(i + slice.length, operations.length)}/${operations.length})...`
     );
-    const batch = writeBatch(db);
 
-    for (const op of slice) {
-      const mRef = doc(
-        db,
-        'users',
-        userUid,
-        'archives',
-        dateKey,
-        'matches',
-        op.rec.matchId
-      );
-      if (op.mode === 'create') {
-        batch.set(mRef, {
-          ...op.rec,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-      } else {
-        batch.update(mRef, {
-          homeRank: op.rec.homeRank ?? -1,
-          awayRank: op.rec.awayRank ?? -1,
-          status: op.rec.status,
-          homeScore: op.rec.homeScore,
-          awayScore: op.rec.awayScore,
-          finalResult: op.rec.finalResult,
-          homeOverallPPG: op.rec.homeOverallPPG,
-          awayOverallPPG: op.rec.awayOverallPPG,
-          homeSplitPPG: op.rec.homeSplitPPG,
-          awaySplitPPG: op.rec.awaySplitPPG,
-          homeForm: op.rec.homeForm,
-          awayForm: op.rec.awayForm,
-          odd1: op.rec.odd1,
-          oddX: op.rec.oddX,
-          odd2: op.rec.odd2,
-          over25: op.rec.over25,
-          under25: op.rec.under25,
-          bttsYes: op.rec.bttsYes,
-          bttsNo: op.rec.bttsNo,
-          hasAsian: op.rec.hasAsian,
-          ahBookmaker: op.rec.ahBookmaker,
-          ahOpenLine: op.rec.ahOpenLine,
-          ahOpenHome: op.rec.ahOpenHome,
-          ahOpenAway: op.rec.ahOpenAway,
-          ahCloseLine: op.rec.ahCloseLine,
-          ahCloseHome: op.rec.ahCloseHome,
-          ahCloseAway: op.rec.ahCloseAway,
-          ahLineDelta: op.rec.ahLineDelta,
-          ahLineShifted: op.rec.ahLineShifted,
-          userNote: op.rec.userNote,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    }
-
-    try {
-      await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, matchesCollectionPath);
-    }
+    await Promise.all(
+      slice.map(async (op) => {
+        const mRef = doc(
+          db,
+          'users',
+          userUid,
+          'archives',
+          dateKey,
+          'matches',
+          op.rec.matchId
+        );
+        const matchDocPath = `${matchesCollectionPath}/${op.rec.matchId}`;
+        try {
+          if (op.mode === 'create') {
+            await setDoc(mRef, {
+              ...op.rec,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            await updateDoc(mRef, {
+              homeRank: op.rec.homeRank ?? -1,
+              awayRank: op.rec.awayRank ?? -1,
+              status: op.rec.status,
+              homeScore: op.rec.homeScore,
+              awayScore: op.rec.awayScore,
+              finalResult: op.rec.finalResult,
+              homeOverallPPG: op.rec.homeOverallPPG,
+              awayOverallPPG: op.rec.awayOverallPPG,
+              homeSplitPPG: op.rec.homeSplitPPG,
+              awaySplitPPG: op.rec.awaySplitPPG,
+              homeForm: op.rec.homeForm,
+              awayForm: op.rec.awayForm,
+              odd1: op.rec.odd1,
+              oddX: op.rec.oddX,
+              odd2: op.rec.odd2,
+              over25: op.rec.over25,
+              under25: op.rec.under25,
+              bttsYes: op.rec.bttsYes,
+              bttsNo: op.rec.bttsNo,
+              hasAsian: op.rec.hasAsian,
+              ahBookmaker: op.rec.ahBookmaker,
+              ahOpenLine: op.rec.ahOpenLine,
+              ahOpenHome: op.rec.ahOpenHome,
+              ahOpenAway: op.rec.ahOpenAway,
+              ahCloseLine: op.rec.ahCloseLine,
+              ahCloseHome: op.rec.ahCloseHome,
+              ahCloseAway: op.rec.ahCloseAway,
+              ahLineDelta: op.rec.ahLineDelta,
+              ahLineShifted: op.rec.ahLineShifted,
+              userNote: op.rec.userNote,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        } catch (error) {
+          handleFirestoreError(
+            error,
+            op.mode === 'create' ? OperationType.CREATE : OperationType.UPDATE,
+            matchDocPath
+          );
+        }
+      })
+    );
   }
 
   return {
@@ -638,62 +641,64 @@ export async function syncArchivedDayResults(params: {
   }
 
   const matchesPath = `users/${userUid}/archives/${archive.dateKey}/matches`;
-  const batchSize = 10;
-  for (let i = 0; i < mutations.length; i += batchSize) {
-    const slice = mutations.slice(i, i + batchSize);
+  const concurrency = 5;
+  for (let i = 0; i < mutations.length; i += concurrency) {
+    const slice = mutations.slice(i, i + concurrency);
     onProgress?.(
       `Consolidamento archivio Cloud (${Math.min(i + slice.length, mutations.length)}/${mutations.length})...`
     );
-    const batch = writeBatch(db);
-    for (const rec of slice) {
-      const mRef = doc(
-        db,
-        'users',
-        userUid,
-        'archives',
-        archive.dateKey,
-        'matches',
-        rec.matchId
-      );
-      batch.update(mRef, {
-        homeRank: rec.homeRank ?? -1,
-        awayRank: rec.awayRank ?? -1,
-        status: rec.status,
-        homeScore: rec.homeScore,
-        awayScore: rec.awayScore,
-        finalResult: rec.finalResult,
-        homeOverallPPG: rec.homeOverallPPG,
-        awayOverallPPG: rec.awayOverallPPG,
-        homeSplitPPG: rec.homeSplitPPG,
-        awaySplitPPG: rec.awaySplitPPG,
-        homeForm: rec.homeForm,
-        awayForm: rec.awayForm,
-        odd1: rec.odd1,
-        oddX: rec.oddX,
-        odd2: rec.odd2,
-        over25: rec.over25,
-        under25: rec.under25,
-        bttsYes: rec.bttsYes,
-        bttsNo: rec.bttsNo,
-        hasAsian: rec.hasAsian,
-        ahBookmaker: rec.ahBookmaker,
-        ahOpenLine: rec.ahOpenLine,
-        ahOpenHome: rec.ahOpenHome,
-        ahOpenAway: rec.ahOpenAway,
-        ahCloseLine: rec.ahCloseLine,
-        ahCloseHome: rec.ahCloseHome,
-        ahCloseAway: rec.ahCloseAway,
-        ahLineDelta: rec.ahLineDelta,
-        ahLineShifted: rec.ahLineShifted,
-        userNote: rec.userNote,
-        updatedAt: serverTimestamp(),
-      });
-    }
-    try {
-      await batch.commit();
-    } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, matchesPath);
-    }
+
+    await Promise.all(
+      slice.map(async (rec) => {
+        const mRef = doc(
+          db,
+          'users',
+          userUid,
+          'archives',
+          archive.dateKey,
+          'matches',
+          rec.matchId
+        );
+        const matchDocPath = `${matchesPath}/${rec.matchId}`;
+        try {
+          await updateDoc(mRef, {
+            homeRank: rec.homeRank ?? -1,
+            awayRank: rec.awayRank ?? -1,
+            status: rec.status,
+            homeScore: rec.homeScore,
+            awayScore: rec.awayScore,
+            finalResult: rec.finalResult,
+            homeOverallPPG: rec.homeOverallPPG,
+            awayOverallPPG: rec.awayOverallPPG,
+            homeSplitPPG: rec.homeSplitPPG,
+            awaySplitPPG: rec.awaySplitPPG,
+            homeForm: rec.homeForm,
+            awayForm: rec.awayForm,
+            odd1: rec.odd1,
+            oddX: rec.oddX,
+            odd2: rec.odd2,
+            over25: rec.over25,
+            under25: rec.under25,
+            bttsYes: rec.bttsYes,
+            bttsNo: rec.bttsNo,
+            hasAsian: rec.hasAsian,
+            ahBookmaker: rec.ahBookmaker,
+            ahOpenLine: rec.ahOpenLine,
+            ahOpenHome: rec.ahOpenHome,
+            ahOpenAway: rec.ahOpenAway,
+            ahCloseLine: rec.ahCloseLine,
+            ahCloseHome: rec.ahCloseHome,
+            ahCloseAway: rec.ahCloseAway,
+            ahLineDelta: rec.ahLineDelta,
+            ahLineShifted: rec.ahLineShifted,
+            userNote: rec.userNote,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, matchDocPath);
+        }
+      })
+    );
   }
 
   // Update summary counters on parent DailyArchive
