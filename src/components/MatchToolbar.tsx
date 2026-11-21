@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   ListFilter,
+  Loader2,
   Moon,
   RotateCcw,
   Search,
@@ -47,6 +48,7 @@ interface MatchToolbarProps {
   onQuickExportCsv: () => void;
   favoritesInDayCount: number;
   onExportFavoritesCsv: () => void;
+  isExportingCsv?: boolean;
   hideResults: boolean;
   onToggleHideResults: () => void;
   isDark: boolean;
@@ -82,6 +84,7 @@ export function MatchToolbar({
   onQuickExportCsv,
   favoritesInDayCount,
   onExportFavoritesCsv,
+  isExportingCsv = false,
   hideResults,
   onToggleHideResults,
   isDark,
@@ -510,18 +513,22 @@ export function MatchToolbar({
 
           <button
             type="button"
-            disabled={shownCount === 0}
+            disabled={shownCount === 0 || isExportingCsv}
             onClick={onQuickExportCsv}
             title="Esporta partite visualizzate in CSV"
             className="inline-flex items-center gap-1 px-2.5 h-8 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 rounded transition-colors whitespace-nowrap cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>CSV</span>
+            {isExportingCsv ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            <span>{isExportingCsv ? 'Esporto...' : 'CSV'}</span>
           </button>
 
           <button
             type="button"
-            disabled={favoritesInDayCount === 0}
+            disabled={favoritesInDayCount === 0 || isExportingCsv}
             onClick={onExportFavoritesCsv}
             title={
               favoritesInDayCount > 0

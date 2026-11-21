@@ -32,6 +32,7 @@ interface MatchesTableProps {
   noLeaguesSelected: boolean;
   onRestoreTopLeagues: () => void;
   hiddenSearchMatchesCount: number;
+  hiddenByLeagueFilterOnly?: boolean;
   onShowAllLeaguesForSearch: () => void;
   visibleLimit: number;
   onLoadMore: () => void;
@@ -194,6 +195,7 @@ export function MatchesTable({
   noLeaguesSelected,
   onRestoreTopLeagues,
   hiddenSearchMatchesCount,
+  hiddenByLeagueFilterOnly = false,
   onShowAllLeaguesForSearch,
   visibleLimit,
   onLoadMore,
@@ -273,23 +275,29 @@ export function MatchesTable({
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md py-12 px-4 text-center space-y-3 transition-colors">
         <div>
           <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 mb-1">
-            Nessuna partita corrisponde ai filtri
+            {hiddenByLeagueFilterOnly
+              ? 'Nessuna partita nei campionati spuntati oggi'
+              : 'Nessuna partita corrisponde ai filtri'}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
             {hiddenSearchMatchesCount > 0
               ? `Trovate ${hiddenSearchMatchesCount} partite in campionati attualmente non spuntati.`
-              : 'Aggiungi altri campionati a sinistra oppure azzera i filtri.'}
+              : hiddenByLeagueFilterOnly
+                ? 'I campionati attualmente spuntati non hanno gare in programma in questa data.'
+                : 'Aggiungi altri campionati a sinistra oppure azzera i filtri.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-2">
-          {hiddenSearchMatchesCount > 0 && (
+          {(hiddenSearchMatchesCount > 0 || hiddenByLeagueFilterOnly) && (
             <button
               type="button"
               onClick={onShowAllLeaguesForSearch}
               className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 rounded transition-colors cursor-pointer"
             >
-              Mostra {hiddenSearchMatchesCount} match fuori filtro leghe
+              {hiddenSearchMatchesCount > 0
+                ? `Mostra ${hiddenSearchMatchesCount} match fuori filtro leghe`
+                : 'Mostra tutti i campionati di oggi'}
             </button>
           )}
           <button
@@ -425,11 +433,11 @@ export function MatchesTable({
                 </button>
               </th>
 
-              {/* Asian Handicap Open & Close — Pinnacle (AsianTrend) */}
+              {/* Asian Handicap Open & Close — ScoreTrend */}
               <th className="py-1.5 px-2 text-right w-21 border-l border-slate-200/80 dark:border-slate-800">
                 <span
                   className="whitespace-nowrap"
-                  title="Asian Handicap Apertura Pinnacle (AsianTrend)"
+                  title="Asian Handicap Apertura (ScoreTrend)"
                 >
                   AH Ap.
                 </span>
@@ -438,7 +446,7 @@ export function MatchesTable({
                 <button
                   type="button"
                   onClick={() => onSort('ahShift')}
-                  title="Ordina per variazione spread Asian Handicap Pinnacle (AsianTrend)"
+                  title="Ordina per variazione spread Asian Handicap (ScoreTrend)"
                   className="group inline-flex items-center justify-end gap-0.5 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap ml-auto"
                 >
                   <span>AH Ch./Δ</span>
@@ -610,7 +618,7 @@ export function MatchesTable({
 
                     {/* Odds 1 · X · 2 */}
                     <td className="py-1.5 px-1.5 align-middle text-right font-mono tabular-nums border-l border-slate-100 dark:border-slate-800/80">
-                      {match.hydrated ? (
+                      {match.hydrated || match.odds ? (
                         <OddValue
                           value={match.odds?.odd1}
                           opening={match.odds?.open1}
@@ -621,7 +629,7 @@ export function MatchesTable({
                       )}
                     </td>
                     <td className="py-1.5 px-1.5 align-middle text-right font-mono tabular-nums">
-                      {match.hydrated ? (
+                      {match.hydrated || match.odds ? (
                         <OddValue
                           value={match.odds?.oddX}
                           opening={match.odds?.openX}
@@ -631,7 +639,7 @@ export function MatchesTable({
                       )}
                     </td>
                     <td className="py-1.5 px-1.5 align-middle text-right font-mono tabular-nums">
-                      {match.hydrated ? (
+                      {match.hydrated || match.odds ? (
                         <OddValue
                           value={match.odds?.odd2}
                           opening={match.odds?.open2}

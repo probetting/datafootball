@@ -408,7 +408,7 @@ export function MatchDetailDrawer({
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-100 dark:border-slate-800 text-[11px] text-slate-400 dark:text-slate-500">
-                          <th className="py-1.5 pl-3 pr-2 font-medium">AsianTrend</th>
+                          <th className="py-1.5 pl-3 pr-2 font-medium">ScoreTrend</th>
                           <th className="py-1.5 px-2 text-right font-medium">
                             Apertura (1 · 2)
                           </th>
@@ -481,8 +481,8 @@ export function MatchDetailDrawer({
             ) : (
               <div className="py-4 text-center text-xs text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-800 rounded-lg">
                 {match.hydrated
-                  ? 'Quote Asian Handicap non disponibili su AsianTrend per questo incontro.'
-                  : 'Recupero quote Asian Handicap da AsianTrend...'}
+                  ? 'Quote Asian Handicap non disponibili su ScoreTrend per questo incontro.'
+                  : 'Recupero quote Asian Handicap da ScoreTrend...'}
               </div>
             )}
           </section>
@@ -547,46 +547,59 @@ export function MatchDetailDrawer({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-4 divide-x divide-slate-200 dark:divide-slate-800 text-center bg-slate-50/60 dark:bg-slate-950/60">
-                  <div className="p-2">
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Over 2.5
+                {(odds.over25 !== null ||
+                  odds.under25 !== null ||
+                  odds.bttsYes !== null ||
+                  odds.bttsNo !== null) && (
+                  <div
+                    className={`grid ${
+                      odds.bttsYes !== null || odds.bttsNo !== null
+                        ? 'grid-cols-4'
+                        : 'grid-cols-2'
+                    } divide-x divide-slate-200 dark:divide-slate-800 text-center bg-slate-50/60 dark:bg-slate-950/60`}
+                  >
+                    <div className="p-2">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Over 2.5
+                      </div>
+                      <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                        {formatOdd(odds.over25)}
+                      </div>
                     </div>
-                    <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                      {formatOdd(odds.over25)}
+                    <div className="p-2">
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Under 2.5
+                      </div>
+                      <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                        {formatOdd(odds.under25)}
+                      </div>
                     </div>
+                    {(odds.bttsYes !== null || odds.bttsNo !== null) && (
+                      <>
+                        <div className="p-2">
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Goal (GG)
+                          </div>
+                          <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                            {formatOdd(odds.bttsYes)}
+                          </div>
+                        </div>
+                        <div className="p-2">
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            No Goal (NG)
+                          </div>
+                          <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                            {formatOdd(odds.bttsNo)}
+                          </div>
+                        </div>
+                      </>
+                    )}
                   </div>
-                  <div className="p-2">
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Under 2.5
-                    </div>
-                    <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                      {formatOdd(odds.under25)}
-                    </div>
-                  </div>
-                  <div className="p-2">
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Goal (GG)
-                    </div>
-                    <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                      {formatOdd(odds.bttsYes)}
-                    </div>
-                  </div>
-                  <div className="p-2">
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                      No Goal (NG)
-                    </div>
-                    <div className="font-mono tabular-nums text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                      {formatOdd(odds.bttsNo)}
-                    </div>
-                  </div>
-                </div>
+                )}
               </div>
             ) : (
               <div className="py-4 text-center text-xs text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-800 rounded-lg">
-                {match.hydrated
-                  ? 'Quote 1X2 non ancora pubblicate per questo incontro.'
-                  : 'Recupero quote in corso...'}
+                Quote 1X2 non disponibili su ScoreTrend per questo incontro.
               </div>
             )}
           </section>

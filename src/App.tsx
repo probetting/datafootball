@@ -185,6 +185,7 @@ export default function App() {
   const [fetchedAt, setFetchedAt] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [isExportingCsv, setIsExportingCsv] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Saved customizable checkbox league filter
@@ -259,6 +260,7 @@ export default function App() {
 
   const inFlightHydrationRef = useRef<Set<string>>(new Set());
   const hydrationRetriesRef = useRef<Map<string, number>>(new Map());
+  const drawerH2hFetchedRef = useRef<Set<string>>(new Set());
   const loadRequestSeqRef = useRef<number>(0);
   const matchesRef = useRef<MatchItem[]>(matches);
   matchesRef.current = matches;
@@ -484,6 +486,7 @@ export default function App() {
 
         inFlightHydrationRef.current.clear();
         hydrationRetriesRef.current.clear();
+        drawerH2hFetchedRef.current.clear();
 
         if (localStorage.getItem(SELECTED_LEAGUES_STORAGE_KEY) === null) {
           setSelectedLeagueKeys((prev) => {
@@ -586,6 +589,7 @@ export default function App() {
     selectedLeagueKeys,
     onlyCheckedLeagues,
     activeTab,
+    selectedDateKey,
   ]);
 
   // Matches scoped to the user's saved checked leagues
@@ -608,7 +612,7 @@ export default function App() {
     return count;
   }, [matches, searchQuery, onlyCheckedLeagues, selectedLeagueKeys]);
 
-  // Summary KPIs scoped to the user's selected leagues
+  // Summary KPIs scoped to the user's selected leagues (or favorites in Preferiti tab)
   const statsSummary = useMemo(() => {
     let strongDiffCount = 0;
     let ahShiftCount = 0;
@@ -621,11 +625,14 @@ export default function App() {
       if (favorites.has(m.id)) favInDayCount++;
     }
 
-    for (const m of matchesInLeagueScope) {
+    const kpiScope =
+      activeTab === 'favorites'
+        ? matches.filter((m) => favorites.has(m.id))
+        : matchesInLeagueScope;
+
+    for (const m of kpiScope) {
       activeLeagueSet.add(m.leagueKey);
-      if (activeTab !== 'favorites' || favorites.has(m.id)) {
-        if (m.status === 'live') liveCount++;
-      }
+      if (m.status === 'live') liveCount++;
       const { ppgDiff } = getMatchPPGs(m, ppgMode);
       if (ppgDiff !== null && Math.abs(ppgDiff) >= 1.0) strongDiffCount++;
       if (m.asianOdds?.lineShifted) ahShiftCount++;
@@ -638,6 +645,7 @@ export default function App() {
       valueCount,
       liveCount,
       favInDayCount,
+      scopeTotalCount: kpiScope.length,
       activeLeaguesToday: activeLeagueSet.size,
     };
   }, [matches, matchesInLeagueScope, ppgMode, favorites, activeTab]);
@@ -779,7 +787,13 @@ export default function App() {
 
     if (selectedMatchId) {
       const sel = matches.find((m) => m.id === selectedMatchId);
-      if (sel && canHydrate(sel)) {
+      const needsDrawerH2h =
+        sel &&
+        sel.source === 'flashscore' &&
+        sel.h2hMatches.length === 0 &&
+        !drawerH2hFetchedRef.current.has(sel.id) &&
+        !inFlightHydrationRef.current.has(sel.id);
+      if (sel && (canHydrate(sel) || needsDrawerH2h)) {
         neededItems.push(sel);
         seenIds.add(sel.id);
       }
@@ -796,6 +810,9 @@ export default function App() {
     if (neededItems.length === 0) return;
 
     const neededIds = neededItems.map((m) => m.id);
+    const activeSeq = loadRequestSeqRef.current;
+    const requestedDateKey = selectedDateKey;
+    const openedIdSnapshot = selectedMatchId;
 
     const timer = setTimeout(async () => {
       for (const id of neededIds) {
@@ -804,6 +821,9 @@ export default function App() {
           id,
           (hydrationRetriesRef.current.get(id) ?? 0) + 1
         );
+        if (openedIdSnapshot && id === openedIdSnapshot) {
+          drawerH2hFetchedRef.current.add(id);
+        }
       }
 
       try {
@@ -815,17 +835,18 @@ export default function App() {
             body: JSON.stringify({
               matchIds: neededIds,
               items: neededItems,
-              dateKey: selectedDateKey,
+              dateKey: requestedDateKey,
               dayOffset,
             }),
           },
           { maxRetries: 2 }
         );
+        if (activeSeq !== loadRequestSeqRef.current) return;
         if (!data.matches || data.matches.length === 0) return;
 
         const freshToday = getTodayDateKeyRome();
         const stabilized = captureAndApplyPreMatchFreeze(
-          selectedDateKey,
+          requestedDateKey,
           freshToday,
           data.matches
         );
@@ -852,25 +873,58 @@ export default function App() {
   ]);
 
   const handleQuickExportCsv = useCallback(async () => {
-    if (filteredAndSortedMatches.length === 0) return;
-    const hydrated = await hydrateMatchesForExport(
-      filteredAndSortedMatches.slice(0, 300),
-      dayOffset,
-      dateKey
-    );
-    exportMatchesToCSV(dateKey || 'oggi', hydrated, 'quotappg_partite');
-  }, [filteredAndSortedMatches, dayOffset, dateKey]);
+    if (isExportingCsv || filteredAndSortedMatches.length === 0) return;
+    setIsExportingCsv(true);
+    try {
+      const hydrated = await hydrateMatchesForExport(
+        filteredAndSortedMatches.slice(0, 300),
+        dayOffset,
+        dateKey
+      );
+      const stabilized = captureAndApplyPreMatchFreeze(
+        dateKey,
+        getTodayDateKeyRome(),
+        hydrated
+      );
+      exportMatchesToCSV(dateKey || 'oggi', stabilized, 'quotappg_partite');
+    } finally {
+      setIsExportingCsv(false);
+    }
+  }, [
+    isExportingCsv,
+    filteredAndSortedMatches,
+    dayOffset,
+    dateKey,
+    captureAndApplyPreMatchFreeze,
+  ]);
 
   const handleExportFavoritesCsv = useCallback(async () => {
     const favMatches = matches.filter((m) => favorites.has(m.id));
-    if (favMatches.length === 0) return;
-    const hydrated = await hydrateMatchesForExport(
-      favMatches.slice(0, 300),
-      dayOffset,
-      dateKey
-    );
-    exportMatchesToCSV(dateKey || 'oggi', hydrated, 'quotappg_preferiti');
-  }, [matches, favorites, dayOffset, dateKey]);
+    if (isExportingCsv || favMatches.length === 0) return;
+    setIsExportingCsv(true);
+    try {
+      const hydrated = await hydrateMatchesForExport(
+        favMatches.slice(0, 300),
+        dayOffset,
+        dateKey
+      );
+      const stabilized = captureAndApplyPreMatchFreeze(
+        dateKey,
+        getTodayDateKeyRome(),
+        hydrated
+      );
+      exportMatchesToCSV(dateKey || 'oggi', stabilized, 'quotappg_preferiti');
+    } finally {
+      setIsExportingCsv(false);
+    }
+  }, [
+    isExportingCsv,
+    matches,
+    favorites,
+    dayOffset,
+    dateKey,
+    captureAndApplyPreMatchFreeze,
+  ]);
 
   const selectedMatch = useMemo(
     () => matches.find((m) => m.id === selectedMatchId) ?? null,
@@ -959,7 +1013,7 @@ export default function App() {
                 <span>
                   <span className="font-sans">Match: </span>
                   <strong className="text-slate-900 dark:text-slate-100">
-                    {isLoading ? '—' : `${matchesInLeagueScope.length}/${matches.length}`}
+                    {isLoading ? '—' : `${statsSummary.scopeTotalCount}/${matches.length}`}
                   </strong>
                 </span>
                 <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
@@ -1032,10 +1086,11 @@ export default function App() {
               onResetFilters={handleResetFilters}
               onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
               shownCount={filteredAndSortedMatches.length}
-              totalInActiveLeagues={matchesInLeagueScope.length}
+              totalInActiveLeagues={statsSummary.scopeTotalCount}
               onQuickExportCsv={() => void handleQuickExportCsv()}
               favoritesInDayCount={statsSummary.favInDayCount}
               onExportFavoritesCsv={() => void handleExportFavoritesCsv()}
+              isExportingCsv={isExportingCsv}
               hideResults={hideResults}
               onToggleHideResults={handleToggleHideResults}
               isDark={isDark}
@@ -1063,6 +1118,12 @@ export default function App() {
               }
               onRestoreTopLeagues={handleApplyPresetTop}
               hiddenSearchMatchesCount={hiddenSearchMatchesCount}
+              hiddenByLeagueFilterOnly={
+                onlyCheckedLeagues &&
+                activeTab !== 'favorites' &&
+                matchesInLeagueScope.length === 0 &&
+                matches.length > 0
+              }
               onShowAllLeaguesForSearch={() => setOnlyCheckedLeagues(false)}
               visibleLimit={visibleLimit}
               onLoadMore={() => setVisibleLimit((prev) => prev + 100)}
@@ -1072,7 +1133,7 @@ export default function App() {
             {/* Quiet Footer */}
             <footer className="pt-1 pb-4 text-[11px] text-slate-400 dark:text-slate-500 flex flex-wrap items-center justify-between gap-2">
               <span>
-                QuotaPPG · PPG Overall e U5 Casa/Away da Flashscore · Asian Handicap Pinnacle da AsianTrend.
+                QuotaPPG · Quote 1X2 e Asian Handicap da ScoreTrend · Risultati, PPG e classifiche da Flashscore.
               </span>
               <span>Clicca su una partita per aprire la scheda completa con classifica e quote.</span>
             </footer>
