@@ -463,8 +463,10 @@ export function LeagueSidebar({
 
   return (
     <>
-      <aside className="hidden lg:block w-58 shrink-0 min-h-[calc(100vh-2.75rem)]">
-        <div className="sticky top-11 h-[calc(100vh-2.75rem)]">{sidebarContent}</div>
+      <aside className="hidden lg:block w-58 shrink-0 min-h-[calc(100vh-var(--topbar-h,49px))]">
+        <div className="sticky top-[var(--topbar-h,49px)] h-[calc(100vh-var(--topbar-h,49px))]">
+          {sidebarContent}
+        </div>
       </aside>
 
       {mobileOpen && (

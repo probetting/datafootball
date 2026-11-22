@@ -5,7 +5,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
+  Moon,
   RefreshCw,
+  Sun,
   X,
 } from 'lucide-react';
 import type { ViewTab } from '../types/match';
@@ -31,6 +33,8 @@ interface TopBarProps {
   isLoading: boolean;
   isRefreshing: boolean;
   onRefresh: () => void;
+  isDark: boolean;
+  onToggleTheme: () => void;
 }
 
 const WEEKDAY_LABELS = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
@@ -45,6 +49,8 @@ export function TopBar({
   isLoading,
   isRefreshing,
   onRefresh,
+  isDark,
+  onToggleTheme,
 }: TopBarProps) {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [viewYearMonth, setViewYearMonth] = useState<{ year: number; month: number }>(() => {
@@ -54,7 +60,27 @@ export function TopBar({
       : { year: 2026, month: 10 };
   });
 
+  const headerRef = useRef<HTMLElement>(null);
   const pickerContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
+    const syncHeight = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) {
+        document.documentElement.style.setProperty('--topbar-h', `${h}px`);
+      }
+    };
+    syncHeight();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncHeight) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', syncHeight);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', syncHeight);
+    };
+  }, []);
 
   const badge = useMemo(
     () => formatHeaderDateBadge(selectedDateKey, todayDateKey),
@@ -150,24 +176,27 @@ export function TopBar({
   const tomorrowKey = shiftIsoDateKey(todayDateKey, 1);
 
   return (
-    <header className="sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 transition-colors">
-      <div className="max-w-[1640px] mx-auto px-3 sm:px-5 py-1.5 md:py-0 md:h-12 flex flex-wrap md:flex-nowrap items-center justify-between gap-x-4 gap-y-1.5">
+    <header
+      ref={headerRef}
+      className="sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 transition-colors"
+    >
+      <div className="max-w-[1640px] mx-auto px-3 sm:px-5 py-1.5 md:py-0 md:h-12 flex flex-wrap md:flex-nowrap items-center justify-between gap-x-2 sm:gap-x-4 gap-y-1.5">
         {/* Zone 1: Brand + Main View Tabs */}
-        <div className="order-1 flex items-center gap-3.5 sm:gap-6 min-w-0">
+        <div className="order-1 flex items-center gap-2.5 sm:gap-5 min-w-0">
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
               onSelectTab('matches');
             }}
-            className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-600"
+            className="font-display text-[15px] sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-blue-600"
           >
             QuotaPPG
           </a>
 
           <nav
             aria-label="Viste principali"
-            className="flex items-center gap-3.5 sm:gap-5 overflow-x-auto no-scrollbar text-xs sm:text-[13px] font-medium"
+            className="flex items-center gap-2.5 sm:gap-5 overflow-x-auto no-scrollbar text-xs sm:text-[13px] font-medium"
           >
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
@@ -403,9 +432,28 @@ export function TopBar({
           )}
         </div>
 
-        {/* Zone 3: Install App + Primary Refresh Action */}
+        {/* Zone 3: Install App + Theme Switch + Primary Refresh Action */}
         <div className="order-2 md:order-3 flex items-center gap-1.5 shrink-0">
           <PWAInstallButton />
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            aria-label={isDark ? 'Passa alla modalità chiara' : 'Passa alla modalità scura'}
+            title={isDark ? 'Passa a tema chiaro' : 'Passa a tema scuro'}
+            className="inline-flex items-center justify-center gap-1.5 w-8 lg:w-auto lg:px-2.5 h-8 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
+          >
+            {isDark ? (
+              <>
+                <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                <span className="hidden lg:inline">Chiaro</span>
+              </>
+            ) : (
+              <>
+                <Moon className="w-3.5 h-3.5 text-slate-600 shrink-0" aria-hidden="true" />
+                <span className="hidden lg:inline">Scuro</span>
+              </>
+            )}
+          </button>
           <button
             type="button"
             onClick={onRefresh}

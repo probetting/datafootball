@@ -187,6 +187,7 @@ export default function App() {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isExportingCsv, setIsExportingCsv] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [toolbarFiltersOpen, setToolbarFiltersOpen] = useState<boolean>(false);
 
   // Saved customizable checkbox league filter
   const [selectedLeagueKeys, setSelectedLeagueKeys] = useState<Set<string>>(() => {
@@ -572,9 +573,6 @@ export default function App() {
     setMinDiff(0);
     setOddsFilter('all');
     setStatusFilter('all');
-    if (activeTab === 'favorites') {
-      setActiveTab('matches');
-    }
   };
 
   useEffect(() => {
@@ -602,7 +600,7 @@ export default function App() {
 
   // Count how many search hits exist outside checked leagues
   const hiddenSearchMatchesCount = useMemo(() => {
-    if (!searchQuery.trim() || !onlyCheckedLeagues) return 0;
+    if (!searchQuery.trim() || !onlyCheckedLeagues || activeTab === 'favorites') return 0;
     let count = 0;
     for (const m of matches) {
       if (!selectedLeagueKeys.has(m.leagueKey) && matchesSearchQuery(m, searchQuery)) {
@@ -610,7 +608,7 @@ export default function App() {
       }
     }
     return count;
-  }, [matches, searchQuery, onlyCheckedLeagues, selectedLeagueKeys]);
+  }, [matches, searchQuery, onlyCheckedLeagues, activeTab, selectedLeagueKeys]);
 
   // Summary KPIs scoped to the user's selected leagues (or favorites in Preferiti tab)
   const statsSummary = useMemo(() => {
@@ -872,7 +870,7 @@ export default function App() {
     captureAndApplyPreMatchFreeze,
   ]);
 
-  const handleQuickExportCsv = useCallback(async () => {
+  const handleExportCsv = useCallback(async () => {
     if (isExportingCsv || filteredAndSortedMatches.length === 0) return;
     setIsExportingCsv(true);
     try {
@@ -886,7 +884,9 @@ export default function App() {
         getTodayDateKeyRome(),
         hydrated
       );
-      exportMatchesToCSV(dateKey || 'oggi', stabilized, 'quotappg_partite');
+      const prefix =
+        activeTab === 'favorites' ? 'quotappg_preferiti' : 'quotappg_partite';
+      exportMatchesToCSV(dateKey || 'oggi', stabilized, prefix);
     } finally {
       setIsExportingCsv(false);
     }
@@ -895,36 +895,13 @@ export default function App() {
     filteredAndSortedMatches,
     dayOffset,
     dateKey,
+    activeTab,
     captureAndApplyPreMatchFreeze,
   ]);
 
-  const handleExportFavoritesCsv = useCallback(async () => {
-    const favMatches = matches.filter((m) => favorites.has(m.id));
-    if (isExportingCsv || favMatches.length === 0) return;
-    setIsExportingCsv(true);
-    try {
-      const hydrated = await hydrateMatchesForExport(
-        favMatches.slice(0, 300),
-        dayOffset,
-        dateKey
-      );
-      const stabilized = captureAndApplyPreMatchFreeze(
-        dateKey,
-        getTodayDateKeyRome(),
-        hydrated
-      );
-      exportMatchesToCSV(dateKey || 'oggi', stabilized, 'quotappg_preferiti');
-    } finally {
-      setIsExportingCsv(false);
-    }
-  }, [
-    isExportingCsv,
-    matches,
-    favorites,
-    dayOffset,
-    dateKey,
-    captureAndApplyPreMatchFreeze,
-  ]);
+  const handleCloseDrawer = useCallback(() => {
+    setSelectedMatchId(null);
+  }, []);
 
   const selectedMatch = useMemo(
     () => matches.find((m) => m.id === selectedMatchId) ?? null,
@@ -937,8 +914,7 @@ export default function App() {
     onlyValueMatches ||
     minDiff > 0 ||
     oddsFilter !== 'all' ||
-    statusFilter !== 'all' ||
-    activeTab === 'favorites';
+    statusFilter !== 'all';
 
   const formattedUpdatedTime = useMemo(() => {
     if (!fetchedAt) return '';
@@ -967,6 +943,8 @@ export default function App() {
         isLoading={isLoading}
         isRefreshing={isRefreshing}
         onRefresh={() => void loadMatches(selectedDateKey, true)}
+        isDark={isDark}
+        onToggleTheme={handleToggleTheme}
       />
 
       <div className="flex-1 flex max-w-[1640px] w-full mx-auto">
@@ -984,66 +962,108 @@ export default function App() {
             onCloseMobile={() => setMobileSidebarOpen(false)}
           />
 
-          <main className="flex-1 min-w-0 px-3 sm:px-4 py-2.5 space-y-2">
-            {/* Compact Single-Line Context & KPI Strip */}
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
-              <div className="flex flex-wrap items-baseline gap-1.5 min-w-0">
-                <h1 className="font-display text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                  {activeTab === 'favorites' ? 'Preferiti' : 'Partite del Giorno'}
-                </h1>
-                <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
-                  ·
-                </span>
-                <span className="text-slate-600 dark:text-slate-400 capitalize">
-                  {dateLabel || 'Caricamento...'}
-                </span>
-                {formattedUpdatedTime && (
-                  <>
-                    <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
-                      ·
-                    </span>
-                    <span className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
-                      Agg. {formattedUpdatedTime}
-                    </span>
-                  </>
-                )}
+          <main className="flex-1 min-w-0 px-3 sm:px-4 pb-2.5 space-y-2">
+            {/* Persistent Context/KPI Strip & Toolbar */}
+            <div
+              className={`sticky top-[var(--topbar-h,49px)] -mx-3 sm:-mx-4 px-3 sm:px-4 pt-2 sm:pt-2.5 pb-2 space-y-1.5 sm:space-y-2 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 transition-colors ${
+                toolbarFiltersOpen ? 'z-40' : 'z-20'
+              }`}
+            >
+              {/* Compact Single-Line Context & KPI Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+                <div className="flex flex-wrap items-baseline gap-1.5 min-w-0">
+                  <h1 className="font-display text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                    {activeTab === 'favorites' ? 'Preferiti' : 'Partite del Giorno'}
+                  </h1>
+                  <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="text-slate-600 dark:text-slate-400 capitalize">
+                    {dateLabel || 'Caricamento...'}
+                  </span>
+                  {formattedUpdatedTime && (
+                    <>
+                      <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
+                        Agg. {formattedUpdatedTime}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  <span>
+                    <span className="font-sans">Match: </span>
+                    <strong className="text-slate-900 dark:text-slate-100">
+                      {isLoading ? '—' : `${statsSummary.scopeTotalCount}/${matches.length}`}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+                    ·
+                  </span>
+                  <span>
+                    <span className="font-sans">Shift AH: </span>
+                    <strong className="text-emerald-700 dark:text-emerald-400">
+                      {isLoading ? '—' : statsSummary.ahShiftCount}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+                    ·
+                  </span>
+                  <span>
+                    <span className="font-sans">|Δ PPG|≥1: </span>
+                    <strong className="text-blue-700 dark:text-blue-400">
+                      {isLoading ? '—' : statsSummary.strongDiffCount}
+                    </strong>
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+                    ·
+                  </span>
+                  <span>
+                    <span className="font-sans">Leghe: </span>
+                    <strong className="text-slate-800 dark:text-slate-200">
+                      {statsSummary.activeLeaguesToday}
+                    </strong>
+                  </span>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                <span>
-                  <span className="font-sans">Match: </span>
-                  <strong className="text-slate-900 dark:text-slate-100">
-                    {isLoading ? '—' : `${statsSummary.scopeTotalCount}/${matches.length}`}
-                  </strong>
-                </span>
-                <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
-                  ·
-                </span>
-                <span>
-                  <span className="font-sans">Shift AH: </span>
-                  <strong className="text-emerald-700 dark:text-emerald-400">
-                    {isLoading ? '—' : statsSummary.ahShiftCount}
-                  </strong>
-                </span>
-                <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
-                  ·
-                </span>
-                <span>
-                  <span className="font-sans">|Δ PPG|≥1: </span>
-                  <strong className="text-blue-700 dark:text-blue-400">
-                    {isLoading ? '—' : statsSummary.strongDiffCount}
-                  </strong>
-                </span>
-                <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
-                  ·
-                </span>
-                <span>
-                  <span className="font-sans">Leghe: </span>
-                  <strong className="text-slate-800 dark:text-slate-200">
-                    {statsSummary.activeLeaguesToday}
-                  </strong>
-                </span>
-              </div>
+              {/* Compact Search + Collapsible "Filtri" Window + Live + Backtest + Contextual CSV */}
+              <MatchToolbar
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                ppgMode={ppgMode}
+                onPPGModeChange={handlePPGModeChange}
+                onlyAhShift={onlyAhShift}
+                onOnlyAhShiftChange={setOnlyAhShift}
+                ahShiftCount={statsSummary.ahShiftCount}
+                onlyValueMatches={onlyValueMatches}
+                onOnlyValueMatchesChange={setOnlyValueMatches}
+                valueCount={statsSummary.valueCount}
+                minDiff={minDiff}
+                onMinDiffChange={setMinDiff}
+                oddsFilter={oddsFilter}
+                onOddsFilterChange={setOddsFilter}
+                statusFilter={statusFilter}
+                onStatusFilterChange={setStatusFilter}
+                liveCount={statsSummary.liveCount}
+                groupByLeague={groupByLeague}
+                onGroupByLeagueChange={setGroupByLeague}
+                activeLeaguesCount={statsSummary.activeLeaguesToday}
+                hasActiveFilters={hasActiveFilters}
+                onResetFilters={handleResetFilters}
+                onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+                shownCount={filteredAndSortedMatches.length}
+                totalInActiveLeagues={statsSummary.scopeTotalCount}
+                activeTab={activeTab}
+                onExportCsv={() => void handleExportCsv()}
+                isExportingCsv={isExportingCsv}
+                hideResults={hideResults}
+                onToggleHideResults={handleToggleHideResults}
+                onFiltersOpenChange={setToolbarFiltersOpen}
+              />
             </div>
 
             {/* Error Banner */}
@@ -1059,43 +1079,6 @@ export default function App() {
                 </button>
               </div>
             )}
-
-            {/* Compact Search + Collapsible "Filtri" Window + End-of-Day Archive + Dark Mode Switch */}
-            <MatchToolbar
-              searchQuery={searchQuery}
-              onSearchChange={setSearchQuery}
-              ppgMode={ppgMode}
-              onPPGModeChange={handlePPGModeChange}
-              onlyAhShift={onlyAhShift}
-              onOnlyAhShiftChange={setOnlyAhShift}
-              ahShiftCount={statsSummary.ahShiftCount}
-              onlyValueMatches={onlyValueMatches}
-              onOnlyValueMatchesChange={setOnlyValueMatches}
-              valueCount={statsSummary.valueCount}
-              minDiff={minDiff}
-              onMinDiffChange={setMinDiff}
-              oddsFilter={oddsFilter}
-              onOddsFilterChange={setOddsFilter}
-              statusFilter={statusFilter}
-              onStatusFilterChange={setStatusFilter}
-              liveCount={statsSummary.liveCount}
-              groupByLeague={groupByLeague}
-              onGroupByLeagueChange={setGroupByLeague}
-              activeLeaguesCount={statsSummary.activeLeaguesToday}
-              hasActiveFilters={hasActiveFilters}
-              onResetFilters={handleResetFilters}
-              onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-              shownCount={filteredAndSortedMatches.length}
-              totalInActiveLeagues={statsSummary.scopeTotalCount}
-              onQuickExportCsv={() => void handleQuickExportCsv()}
-              favoritesInDayCount={statsSummary.favInDayCount}
-              onExportFavoritesCsv={() => void handleExportFavoritesCsv()}
-              isExportingCsv={isExportingCsv}
-              hideResults={hideResults}
-              onToggleHideResults={handleToggleHideResults}
-              isDark={isDark}
-              onToggleTheme={handleToggleTheme}
-            />
 
             {/* Main Compact Analytical Grid */}
             <MatchesTable
@@ -1128,6 +1111,12 @@ export default function App() {
               visibleLimit={visibleLimit}
               onLoadMore={() => setVisibleLimit((prev) => prev + 100)}
               hideResults={hideResults}
+              isFavoritesEmpty={
+                activeTab === 'favorites' &&
+                statsSummary.favInDayCount === 0 &&
+                !hasActiveFilters
+              }
+              onShowAllMatches={() => setActiveTab('matches')}
             />
 
             {/* Quiet Footer */}
@@ -1146,7 +1135,7 @@ export default function App() {
         initialPPGMode={ppgMode}
         isFavorite={selectedMatch ? favorites.has(selectedMatch.id) : false}
         onToggleFavorite={handleToggleFavorite}
-        onClose={() => setSelectedMatchId(null)}
+        onClose={handleCloseDrawer}
         hideResults={hideResults}
       />
 

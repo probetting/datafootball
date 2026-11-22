@@ -6,15 +6,13 @@ import {
   EyeOff,
   ListFilter,
   Loader2,
-  Moon,
   RotateCcw,
   Search,
   SlidersHorizontal,
   Star,
-  Sun,
   X,
 } from 'lucide-react';
-import type { PPGMode } from '../types/match';
+import type { PPGMode, ViewTab } from '../types/match';
 
 export type OddsRangeFilter = 'all' | 'fav' | 'balanced' | 'underdog';
 export type StatusFilter = 'all' | 'scheduled' | 'live' | 'finished';
@@ -45,14 +43,12 @@ interface MatchToolbarProps {
   onOpenMobileSidebar: () => void;
   shownCount: number;
   totalInActiveLeagues: number;
-  onQuickExportCsv: () => void;
-  favoritesInDayCount: number;
-  onExportFavoritesCsv: () => void;
+  activeTab: ViewTab;
+  onExportCsv: () => void;
   isExportingCsv?: boolean;
   hideResults: boolean;
   onToggleHideResults: () => void;
-  isDark: boolean;
-  onToggleTheme: () => void;
+  onFiltersOpenChange?: (open: boolean) => void;
 }
 
 export function MatchToolbar({
@@ -81,26 +77,37 @@ export function MatchToolbar({
   onOpenMobileSidebar,
   shownCount,
   totalInActiveLeagues,
-  onQuickExportCsv,
-  favoritesInDayCount,
-  onExportFavoritesCsv,
+  activeTab,
+  onExportCsv,
   isExportingCsv = false,
   hideResults,
   onToggleHideResults,
-  isDark,
-  onToggleTheme,
+  onFiltersOpenChange,
 }: MatchToolbarProps) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    onFiltersOpenChange?.(filtersOpen);
+  }, [filtersOpen, onFiltersOpenChange]);
+
+  useEffect(() => {
+    return () => {
+      onFiltersOpenChange?.(false);
+    };
+  }, [onFiltersOpenChange]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.key === '/' &&
-        document.activeElement?.tagName !== 'INPUT' &&
-        document.activeElement?.tagName !== 'TEXTAREA'
-      ) {
+      const activeEl = document.activeElement as HTMLElement | null;
+      const isEditingText =
+        activeEl?.tagName === 'INPUT' ||
+        activeEl?.tagName === 'TEXTAREA' ||
+        activeEl?.tagName === 'SELECT' ||
+        Boolean(activeEl?.isContentEditable);
+
+      if (e.key === '/' && !isEditingText) {
         e.preventDefault();
         inputRef.current?.focus();
       } else if (e.key === 'Escape' && filtersOpen) {
@@ -165,9 +172,9 @@ export function MatchToolbar({
         </button>
 
         {/* Compact Instant Search Bar */}
-        <div className="relative flex-1 min-w-[180px]">
+        <div className="relative flex-1 min-w-[105px] md:flex-initial md:w-44 lg:w-52">
           <Search
-            className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none"
             aria-hidden="true"
           />
           <input
@@ -175,9 +182,9 @@ export function MatchToolbar({
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Cerca squadra o campionato..."
+            placeholder="Cerca squadra..."
             aria-label="Cerca squadra o campionato"
-            className="w-full h-8 pl-8 pr-12 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded focus:bg-white dark:focus:bg-slate-900 focus:border-blue-600 dark:focus:border-blue-500 focus:outline-none transition-colors"
+            className="w-full h-8 pl-7 pr-7 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded focus:bg-white dark:focus:bg-slate-900 focus:border-blue-600 dark:focus:border-blue-500 focus:outline-none transition-colors"
           />
           {searchQuery ? (
             <button
@@ -187,7 +194,7 @@ export function MatchToolbar({
                 inputRef.current?.focus();
               }}
               aria-label="Cancella ricerca"
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded cursor-pointer"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 rounded cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -505,68 +512,54 @@ export function MatchToolbar({
           </button>
         )}
 
-        {/* Right Side: Match Counter, CSV (All & Favorites) & Dark Mode Switch */}
+        {/* Right Side: Match Counter & Unified Contextual CSV Export */}
         <div className="flex items-center gap-1.5 ml-auto shrink-0">
           <span className="hidden md:inline font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 mr-1 whitespace-nowrap">
             {shownCount}/{totalInActiveLeagues}
           </span>
 
-          <button
-            type="button"
-            disabled={shownCount === 0 || isExportingCsv}
-            onClick={onQuickExportCsv}
-            title="Esporta partite visualizzate in CSV"
-            className="inline-flex items-center gap-1 px-2.5 h-8 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 rounded transition-colors whitespace-nowrap cursor-pointer"
-          >
-            {isExportingCsv ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Download className="w-3.5 h-3.5" />
-            )}
-            <span>{isExportingCsv ? 'Esporto...' : 'CSV'}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={favoritesInDayCount === 0 || isExportingCsv}
-            onClick={onExportFavoritesCsv}
-            title={
-              favoritesInDayCount > 0
-                ? `Scarica CSV solo dei match preferiti (${favoritesInDayCount})`
-                : 'Segna almeno un match con la stella (★) per scaricare il CSV dei preferiti'
-            }
-            className={`inline-flex items-center gap-1 px-2.5 h-8 text-xs font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-              favoritesInDayCount > 0
-                ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60'
-                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            <Star
-              className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400"
-              fill={favoritesInDayCount > 0 ? 'currentColor' : 'none'}
-            />
-            <span>CSV ({favoritesInDayCount})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={isDark ? 'Passa alla modalità chiara' : 'Passa alla modalità scura'}
-            title={isDark ? 'Passa a tema chiaro' : 'Passa a tema scuro'}
-            className="inline-flex items-center gap-1.5 px-2.5 h-8 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded transition-colors whitespace-nowrap cursor-pointer"
-          >
-            {isDark ? (
-              <>
-                <Sun className="w-3.5 h-3.5 text-amber-400" />
-                <span className="hidden sm:inline">Chiaro</span>
-              </>
-            ) : (
-              <>
-                <Moon className="w-3.5 h-3.5 text-slate-600" />
-                <span className="hidden sm:inline">Scuro</span>
-              </>
-            )}
-          </button>
+          {activeTab === 'favorites' ? (
+            <button
+              type="button"
+              disabled={shownCount === 0 || isExportingCsv}
+              onClick={onExportCsv}
+              title={
+                shownCount > 0
+                  ? `Scarica CSV dei match preferiti (${shownCount})`
+                  : 'Segna almeno un match con la stella (★) per scaricare il CSV dei preferiti'
+              }
+              className={`inline-flex items-center gap-1 px-2.5 h-8 text-xs font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                shownCount > 0
+                  ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {isExportingCsv ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Star
+                  className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400"
+                  fill={shownCount > 0 ? 'currentColor' : 'none'}
+                />
+              )}
+              <span>{isExportingCsv ? 'Esporto...' : `CSV (${shownCount})`}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={shownCount === 0 || isExportingCsv}
+              onClick={onExportCsv}
+              title="Esporta partite visualizzate in CSV"
+              className="inline-flex items-center gap-1 px-2.5 h-8 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 rounded transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {isExportingCsv ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span>{isExportingCsv ? 'Esporto...' : 'CSV'}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

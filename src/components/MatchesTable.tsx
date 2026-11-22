@@ -37,6 +37,8 @@ interface MatchesTableProps {
   visibleLimit: number;
   onLoadMore: () => void;
   hideResults?: boolean;
+  isFavoritesEmpty?: boolean;
+  onShowAllMatches?: () => void;
 }
 
 function PPGValue({
@@ -200,6 +202,8 @@ export function MatchesTable({
   visibleLimit,
   onLoadMore,
   hideResults = false,
+  isFavoritesEmpty = false,
+  onShowAllMatches,
 }: MatchesTableProps) {
   const renderSortIcon = (field: SortField) => {
     if (sortField !== field) {
@@ -275,38 +279,54 @@ export function MatchesTable({
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md py-12 px-4 text-center space-y-3 transition-colors">
         <div>
           <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 mb-1">
-            {hiddenByLeagueFilterOnly
-              ? 'Nessuna partita nei campionati spuntati oggi'
-              : 'Nessuna partita corrisponde ai filtri'}
+            {isFavoritesEmpty
+              ? 'Nessuna partita nei preferiti per questa data'
+              : hiddenByLeagueFilterOnly
+                ? 'Nessuna partita nei campionati spuntati oggi'
+                : 'Nessuna partita corrisponde ai filtri'}
           </h3>
           <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-            {hiddenSearchMatchesCount > 0
-              ? `Trovate ${hiddenSearchMatchesCount} partite in campionati attualmente non spuntati.`
-              : hiddenByLeagueFilterOnly
-                ? 'I campionati attualmente spuntati non hanno gare in programma in questa data.'
-                : 'Aggiungi altri campionati a sinistra oppure azzera i filtri.'}
+            {isFavoritesEmpty
+              ? 'Tocca la stella (★) su una partita nel tab Partite per aggiungerla ai preferiti.'
+              : hiddenSearchMatchesCount > 0
+                ? `Trovate ${hiddenSearchMatchesCount} partite in campionati attualmente non spuntati.`
+                : hiddenByLeagueFilterOnly
+                  ? 'I campionati attualmente spuntati non hanno gare in programma in questa data.'
+                  : 'Aggiungi altri campionati a sinistra oppure azzera i filtri.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-2">
-          {(hiddenSearchMatchesCount > 0 || hiddenByLeagueFilterOnly) && (
+          {isFavoritesEmpty && onShowAllMatches ? (
             <button
               type="button"
-              onClick={onShowAllLeaguesForSearch}
+              onClick={onShowAllMatches}
               className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 rounded transition-colors cursor-pointer"
             >
-              {hiddenSearchMatchesCount > 0
-                ? `Mostra ${hiddenSearchMatchesCount} match fuori filtro leghe`
-                : 'Mostra tutti i campionati di oggi'}
+              Torna a tutte le partite
             </button>
+          ) : (
+            <>
+              {(hiddenSearchMatchesCount > 0 || hiddenByLeagueFilterOnly) && (
+                <button
+                  type="button"
+                  onClick={onShowAllLeaguesForSearch}
+                  className="px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-500 rounded transition-colors cursor-pointer"
+                >
+                  {hiddenSearchMatchesCount > 0
+                    ? `Mostra ${hiddenSearchMatchesCount} match fuori filtro leghe`
+                    : 'Mostra tutti i campionati di oggi'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onResetFilters}
+                className="px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded transition-colors cursor-pointer"
+              >
+                Azzera filtri
+              </button>
+            </>
           )}
-          <button
-            type="button"
-            onClick={onResetFilters}
-            className="px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded transition-colors cursor-pointer"
-          >
-            Azzera filtri
-          </button>
         </div>
       </div>
     );
