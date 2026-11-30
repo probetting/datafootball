@@ -8,6 +8,7 @@ import {
 } from './components/MatchToolbar';
 import { MatchesTable } from './components/MatchesTable';
 import { MatchDetailDrawer } from './components/MatchDetailDrawer';
+import { CsvViewerPage } from './components/CsvViewerPage';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import type {
   MatchItem,
@@ -22,6 +23,7 @@ import {
   exportMatchesToCSV,
   hydrateMatchesForExport,
 } from './utils/csvExport';
+import type { CsvParsedFile } from './utils/csvImport';
 import {
   DEFAULT_SELECTED_LEAGUE_KEYS,
   getAllMatchPPGs,
@@ -246,6 +248,7 @@ export default function App() {
   // Sidebar & Drawer
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
+  const [csvFiles, setCsvFiles] = useState<CsvParsedFile[]>([]);
 
   // Favorites persisted in localStorage
   const [favorites, setFavorites] = useState<Set<string>>(() => {
@@ -903,6 +906,22 @@ export default function App() {
     setSelectedMatchId(null);
   }, []);
 
+  const handleAddCsvFiles = useCallback((incoming: CsvParsedFile[]) => {
+    setCsvFiles((prev) => {
+      const incomingNames = new Set(incoming.map((f) => f.fileName));
+      const kept = prev.filter((f) => !incomingNames.has(f.fileName));
+      return [...kept, ...incoming];
+    });
+  }, []);
+
+  const handleRemoveCsvFile = useCallback((fileId: string) => {
+    setCsvFiles((prev) => prev.filter((f) => f.id !== fileId));
+  }, []);
+
+  const handleClearCsvFiles = useCallback(() => {
+    setCsvFiles([]);
+  }, []);
+
   const selectedMatch = useMemo(
     () => matches.find((m) => m.id === selectedMatchId) ?? null,
     [matches, selectedMatchId]
@@ -948,6 +967,21 @@ export default function App() {
       />
 
       <div className="flex-1 flex max-w-[1640px] w-full mx-auto">
+        {activeTab === 'history' ? (
+          <CsvViewerPage
+            files={csvFiles}
+            onAddFiles={handleAddCsvFiles}
+            onRemoveFile={handleRemoveCsvFile}
+            onClearAll={handleClearCsvFiles}
+            favorites={favorites}
+            onToggleFavorite={handleToggleFavorite}
+            ppgMode={ppgMode}
+            onPPGModeChange={handlePPGModeChange}
+            hideResults={hideResults}
+            onToggleHideResults={handleToggleHideResults}
+          />
+        ) : (
+          <>
           <LeagueSidebar
             allDayMatches={matches}
             selectedLeagueKeys={selectedLeagueKeys}
@@ -1127,11 +1161,13 @@ export default function App() {
               <span>Clicca su una partita per aprire la scheda completa con classifica e quote.</span>
             </footer>
           </main>
+          </>
+        )}
         </div>
 
       {/* Match Detail Slide-Over Drawer */}
       <MatchDetailDrawer
-        match={selectedMatch}
+        match={activeTab === 'history' ? null : selectedMatch}
         initialPPGMode={ppgMode}
         isFavorite={selectedMatch ? favorites.has(selectedMatch.id) : false}
         onToggleFavorite={handleToggleFavorite}

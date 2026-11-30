@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Loader2,
   Moon,
   RefreshCw,
@@ -215,6 +216,19 @@ export function TopBar({
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => onSelectTab('history')}
+              aria-label="Visualizzatore rapido CSV"
+              title="Carica e visualizza file CSV scaricati"
+              className={`inline-flex items-center justify-center px-1 h-8 md:h-12 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
+                activeTab === 'history'
+                  ? 'border-blue-600 dark:border-blue-400 text-blue-600 dark:text-blue-400 font-semibold'
+                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200 hover:border-slate-300 dark:hover:border-slate-700'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            </button>
           </nav>
         </div>
 

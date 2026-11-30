@@ -69,11 +69,47 @@ async function startServer() {
   });
 
   if (process.env.NODE_ENV !== 'production') {
+    if (!process.env.DISABLE_HMR) {
+      process.env.DISABLE_HMR = 'true';
+    }
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+        watch: null,
+      },
       appType: 'spa',
     });
+
+    if (process.env.DISABLE_HMR === 'true') {
+      app.get('/@vite/client', async (_req, res, next) => {
+        try {
+          const result =
+            (await vite.environments?.client?.transformRequest('/@vite/client')) ??
+            (await vite.transformRequest('/@vite/client'));
+          if (result?.code) {
+            const startToken = 'const transport = normalizeModuleRunnerTransport(';
+            const endToken = 'let willUnload = false;';
+            const startIdx = result.code.indexOf(startToken);
+            const endIdx = result.code.indexOf(endToken);
+            if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+              const patched =
+                result.code.slice(0, startIdx) +
+                'const transport = normalizeModuleRunnerTransport({ connect() {}, disconnect() {}, send() {} });\n' +
+                result.code.slice(endIdx);
+              res.status(200).type('application/javascript').send(patched);
+              return;
+            }
+          }
+        } catch {
+          // Fall back to default Vite middleware
+        }
+        next();
+      });
+    }
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(__dirname, 'dist');
