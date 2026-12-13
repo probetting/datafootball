@@ -17,7 +17,7 @@ export function PWAInstallButton() {
         onClick={() => void install()}
         aria-label="Installa QuotaPPG"
         title="Installa QuotaPPG come app sul dispositivo"
-        className="inline-flex items-center justify-center gap-1.5 w-8 sm:w-auto sm:px-2.5 h-8 text-xs font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
+        className="inline-flex items-center justify-center gap-1.5 w-7 sm:w-auto sm:px-2.5 h-7 sm:h-8 text-xs font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
       >
         <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         <span className="hidden sm:inline">Installa</span>
@@ -33,7 +33,7 @@ export function PWAInstallButton() {
           onClick={() => setShowIOSGuide(true)}
           aria-label="Installa QuotaPPG su iPhone o iPad"
           title="Installa QuotaPPG su iPhone o iPad"
-          className="inline-flex items-center justify-center gap-1.5 w-8 sm:w-auto sm:px-2.5 h-8 text-xs font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
+          className="inline-flex items-center justify-center gap-1.5 w-7 sm:w-auto sm:px-2.5 h-7 sm:h-8 text-xs font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/60 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
         >
           <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span className="hidden sm:inline">Installa</span>

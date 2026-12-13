@@ -3,7 +3,6 @@ import {
   Archive,
   Check,
   ChevronDown,
-  Download,
   Eye,
   EyeOff,
   ListFilter,
@@ -11,14 +10,12 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
-  Star,
   X,
 } from 'lucide-react';
 import type {
   OddsRangeFilter,
   PPGMode,
   StatusFilter,
-  ViewTab,
 } from '../types/match';
 
 export type { OddsRangeFilter, StatusFilter };
@@ -49,9 +46,6 @@ interface MatchToolbarProps {
   onOpenMobileSidebar: () => void;
   shownCount: number;
   totalInActiveLeagues: number;
-  activeTab: ViewTab;
-  onExportCsv: () => void;
-  isExportingCsv?: boolean;
   onArchiveCurrentDay?: () => void;
   isArchivingCurrentDay?: boolean;
   isCurrentDayArchived?: boolean;
@@ -86,9 +80,6 @@ export function MatchToolbar({
   onOpenMobileSidebar,
   shownCount,
   totalInActiveLeagues,
-  activeTab,
-  onExportCsv,
-  isExportingCsv = false,
   onArchiveCurrentDay,
   isArchivingCurrentDay = false,
   isCurrentDayArchived = false,
@@ -524,7 +515,7 @@ export function MatchToolbar({
           </button>
         )}
 
-        {/* Right Side: Match Counter, Quick Cloud Save & Unified Contextual CSV Export */}
+        {/* Right Side: Match Counter & Quick Cloud Save */}
         <div className="flex items-center gap-1.5 ml-auto shrink-0">
           <span className="hidden md:inline font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 mr-1 whitespace-nowrap">
             {shownCount}/{totalInActiveLeagues}
@@ -560,49 +551,6 @@ export function MatchToolbar({
                     ? 'Salvata'
                     : 'Salva'}
               </span>
-            </button>
-          )}
-
-          {activeTab === 'favorites' ? (
-            <button
-              type="button"
-              disabled={shownCount === 0 || isExportingCsv}
-              onClick={onExportCsv}
-              title={
-                shownCount > 0
-                  ? `Scarica CSV dei match preferiti (${shownCount})`
-                  : 'Segna almeno un match con la stella (★) per scaricare il CSV dei preferiti'
-              }
-              className={`inline-flex items-center gap-1 px-2.5 h-8 text-xs font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                shownCount > 0
-                  ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/60'
-                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-              }`}
-            >
-              {isExportingCsv ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Star
-                  className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400"
-                  fill={shownCount > 0 ? 'currentColor' : 'none'}
-                />
-              )}
-              <span>{isExportingCsv ? 'Esporto...' : `CSV (${shownCount})`}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={shownCount === 0 || isExportingCsv}
-              onClick={onExportCsv}
-              title="Esporta partite visualizzate in CSV"
-              className="inline-flex items-center gap-1 px-2.5 h-8 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 rounded transition-colors whitespace-nowrap cursor-pointer"
-            >
-              {isExportingCsv ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              <span>{isExportingCsv ? 'Esporto...' : 'CSV'}</span>
             </button>
           )}
         </div>

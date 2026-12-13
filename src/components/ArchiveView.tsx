@@ -4,7 +4,6 @@ import {
   Archive,
   Check,
   ChevronDown,
-  Download,
   Eye,
   EyeOff,
   FileJson,
@@ -33,7 +32,6 @@ import {
   formatPPG,
 } from '../utils/analytics';
 import {
-  exportArchivedRecordsToCSV,
   exportArchivedRecordsToJSON,
   matchItemToArchivedRecord,
   subscribeArchiveMatches,
@@ -69,6 +67,8 @@ interface ArchiveViewProps {
   hideResults?: boolean;
   onToggleHideResults?: () => void;
   selectedLeagueKeys?: Set<string>;
+  archivesError?: string | null;
+  onOpenDateInFeed?: (dateKey: string) => void;
 }
 
 type ArchiveStatusFilter = 'all' | 'finished' | 'pending' | 'ahShift';
@@ -97,9 +97,13 @@ export function ArchiveView({
   hideResults = false,
   onToggleHideResults,
   selectedLeagueKeys,
+  archivesError = null,
+  onOpenDateInFeed,
 }: ArchiveViewProps) {
   const [archivedMatches, setArchivedMatches] = useState<ArchivedMatchRecord[]>([]);
   const [isLoadingMatches, setIsLoadingMatches] = useState<boolean>(false);
+  const [matchesError, setMatchesError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<ArchiveStatusFilter>('all');
@@ -153,17 +157,37 @@ export function ArchiveView({
   }, [activeArchive?.dateKey, activeArchive?.notes]);
 
   useEffect(() => {
-    if (!user || !activeArchive) {
+    setMatchesError(null);
+    if (!user || !isFirebaseUserVerified(user) || !activeArchive) {
       setArchivedMatches([]);
+      setIsLoadingMatches(false);
       return;
     }
     setIsLoadingMatches(true);
-    const unsub = subscribeArchiveMatches(user.uid, activeArchive.dateKey, (items) => {
-      setArchivedMatches(items);
-      setIsLoadingMatches(false);
-    });
+    const unsub = subscribeArchiveMatches(
+      user.uid,
+      activeArchive.dateKey,
+      (items) => {
+        setArchivedMatches(items);
+        setMatchesError(null);
+        setIsLoadingMatches(false);
+      },
+      (err) => {
+        const msg = err.message || '';
+        if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+          setMatchesError(
+            'Permessi Cloud non sufficienti per leggere questa giornata. Verifica che l’account sia autenticato e riprova.'
+          );
+        } else {
+          setMatchesError(
+            'Impossibile caricare le partite archiviate dal Cloud in questo momento.'
+          );
+        }
+        setIsLoadingMatches(false);
+      }
+    );
     return () => unsub();
-  }, [user, activeArchive?.dateKey]);
+  }, [user, activeArchive?.dateKey, reloadNonce]);
 
   const postMatchStats = useMemo(() => {
     let count1 = 0;
@@ -311,6 +335,17 @@ export function ArchiveView({
     setOnlySavedLeagues(false);
   };
 
+  const previewRecords = useMemo(() => {
+    if (activeArchive || currentDayMatches.length === 0) return [];
+    const previewOwner = user?.uid ?? 'preview';
+    const previewDate = currentDayKey || 'oggi';
+    return currentDayMatches.slice(0, 150).map((m) =>
+      matchItemToArchivedRecord(previewOwner, previewDate, m)
+    );
+  }, [activeArchive, currentDayMatches, user?.uid, currentDayKey]);
+
+  const userVerified = isFirebaseUserVerified(user);
+
   const handleSaveNotesClick = async () => {
     if (!activeArchive) return;
     setIsSavingNotes(true);
@@ -332,13 +367,6 @@ export function ArchiveView({
     } finally {
       setIsDeleting(false);
     }
-  };
-
-  const handleExportCurrentSnapshotCsv = () => {
-    const tempRecords = currentDayMatches.map((m) =>
-      matchItemToArchivedRecord('local_export', currentDayKey || 'oggi', m)
-    );
-    exportArchivedRecordsToCSV(currentDayKey || 'oggi', tempRecords);
   };
 
   const handleSaveMatchNoteClick = async (matchId: string) => {
@@ -378,19 +406,8 @@ export function ArchiveView({
             </p>
           </div>
 
-          <div className="max-w-sm pt-1 space-y-3">
+          <div className="max-w-sm pt-1">
             <PinLoginForm onSignInGoogle={onSignIn} />
-
-            {currentDayMatchesCount > 0 && (
-              <button
-                type="button"
-                onClick={handleExportCurrentSnapshotCsv}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md transition-colors cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Scarica CSV Giornata ({currentDayMatchesCount} match)</span>
-              </button>
-            )}
           </div>
         </div>
       </main>
@@ -493,29 +510,146 @@ export function ArchiveView({
 
       {/* Main Content: Selected Day Historical Analytics & Compact Table */}
       <main className="flex-1 min-w-0 px-3 sm:px-4 py-2.5 space-y-2">
-        {!activeArchive ? (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-8 text-center space-y-3 transition-colors">
-            <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
-              Archivio Storico pronto
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-              Salva la giornata corrente ({currentDayLabel || currentDayKey}) per conservare
-              risultati finali, PPG Overall + U5 Casa/Away e quote Asian.
+        {archivesError && (
+          <div className="bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 rounded-md px-3 py-2 text-xs text-rose-800 dark:text-rose-200 flex items-center justify-between gap-3">
+            <span>{archivesError}</span>
+          </div>
+        )}
+
+        {!userVerified && (
+          <div className="bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-md px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+            <div className="font-semibold">
+              Verifica email richiesta per accedere all&apos;Archivio Cloud
+            </div>
+            <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90">
+              Conferma il link ricevuto via email (oppure accedi con Google) e clicca &ldquo;Ho già verificato&rdquo; nel pannello a sinistra per salvare e visualizzare le giornate archiviate.
             </p>
-            {currentDayMatchesCount > 0 && (
-              <button
-                type="button"
-                disabled={isArchivingCurrentDay}
-                onClick={() => void onArchiveCurrentDay()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 rounded cursor-pointer"
-              >
-                <Archive className="w-3.5 h-3.5" />
-                <span>
-                  {isArchivingCurrentDay
-                    ? archiveProgressText || 'Archiviazione...'
-                    : `Conserva Giornata (${currentDayMatchesCount})`}
-                </span>
-              </button>
+          </div>
+        )}
+
+        {!activeArchive ? (
+          <div className="space-y-2.5">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-6 text-center space-y-3 transition-colors">
+              <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+                Archivio Storico pronto
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto">
+                Salva la giornata corrente ({currentDayLabel || currentDayKey}) per conservare
+                risultati finali, PPG Overall + U5 Casa/Away e quote Asian.
+              </p>
+              {currentDayMatchesCount > 0 && (
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isArchivingCurrentDay || !userVerified}
+                    onClick={() => void onArchiveCurrentDay()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 disabled:opacity-50 rounded cursor-pointer"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    <span>
+                      {isArchivingCurrentDay
+                        ? archiveProgressText || 'Archiviazione...'
+                        : `Conserva Giornata (${currentDayMatchesCount})`}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {previewRecords.length > 0 && (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden transition-colors">
+                <div className="px-3 py-2 bg-amber-50/75 dark:bg-amber-950/35 border-b border-amber-200/80 dark:border-amber-800/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-amber-900 dark:text-amber-200 font-medium">
+                    Anteprima giornata {currentDayKey} ({currentDayMatches.length} partite
+                    {currentDayMatches.length > 150 ? ', prime 150 mostrate' : ''}) — non ancora salvata in Archivio Cloud
+                  </span>
+                  {onOpenDateInFeed && currentDayKey && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenDateInFeed(currentDayKey)}
+                      className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Torna a Partite
+                    </button>
+                  )}
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse min-w-[760px]">
+                    <thead>
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+                        <th className="py-1.5 pl-3 pr-1.5 w-28">Ora / Lega</th>
+                        <th className="py-1.5 px-2">Partita</th>
+                        <th className="py-1.5 px-1.5 text-center w-20">Esito</th>
+                        <th className="py-1.5 px-1.5 text-right border-l border-slate-200/80 dark:border-slate-800">
+                          PPG C
+                        </th>
+                        <th className="py-1.5 px-1.5 text-right">PPG O</th>
+                        <th className="py-1.5 px-2 text-center border-l border-slate-200/80 dark:border-slate-800">
+                          1 · X · 2
+                        </th>
+                        <th className="py-1.5 pl-2 pr-3 text-right border-l border-slate-200/80 dark:border-slate-800">
+                          AH Ap → Ch
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
+                      {previewRecords.map((m) => (
+                        <tr
+                          key={m.matchId}
+                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/60 transition-colors"
+                        >
+                          <td className="py-1.5 pl-3 pr-1.5 align-middle whitespace-nowrap">
+                            <div className="font-mono tabular-nums text-[11px] font-semibold text-slate-900 dark:text-slate-100 leading-tight">
+                              {m.kickoffTime}
+                            </div>
+                            <div
+                              className="text-[10px] text-slate-400 dark:text-slate-500 max-w-[130px] truncate leading-tight"
+                              title={`${m.country} · ${m.leagueName}`}
+                            >
+                              {m.country} · {m.leagueName}
+                            </div>
+                          </td>
+                          <td className="py-1.5 px-2 align-middle min-w-[180px]">
+                            <div className="font-medium text-slate-800 dark:text-slate-200 truncate leading-snug">
+                              {m.homeTeam}
+                            </div>
+                            <div className="font-medium text-slate-700 dark:text-slate-300 truncate leading-snug">
+                              {m.awayTeam}
+                            </div>
+                          </td>
+                          <td className="py-1.5 px-1.5 align-middle text-center font-mono tabular-nums text-xs">
+                            {hideResults ? (
+                              <span className="text-slate-400 dark:text-slate-500">••</span>
+                            ) : m.status === 'finished' && m.homeScore >= 0 ? (
+                              <span className="font-bold text-slate-900 dark:text-slate-100">
+                                {m.homeScore}-{m.awayScore}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 dark:text-slate-500">—</span>
+                            )}
+                          </td>
+                          <td className="py-1.5 px-1.5 align-middle text-right font-mono tabular-nums text-slate-800 dark:text-slate-200 border-l border-slate-100 dark:border-slate-800/80">
+                            {m.homeOverallPPG >= 0 ? formatPPG(m.homeOverallPPG) : '—'}
+                          </td>
+                          <td className="py-1.5 px-1.5 align-middle text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                            {m.awayOverallPPG >= 0 ? formatPPG(m.awayOverallPPG) : '—'}
+                          </td>
+                          <td className="py-1.5 px-2 align-middle text-center whitespace-nowrap font-mono tabular-nums border-l border-slate-100 dark:border-slate-800/80 text-[11px] text-slate-700 dark:text-slate-300">
+                            {m.odd1 > 1 ? formatOdd(m.odd1) : '—'} ·{' '}
+                            {m.oddX > 1 ? formatOdd(m.oddX) : '—'} ·{' '}
+                            {m.odd2 > 1 ? formatOdd(m.odd2) : '—'}
+                          </td>
+                          <td className="py-1.5 pl-2 pr-3 align-middle text-right whitespace-nowrap font-mono tabular-nums border-l border-slate-100 dark:border-slate-800/80 text-[11px]">
+                            {m.hasAsian
+                              ? `${formatAsianLine(m.ahOpenLine)}→${formatAsianLine(m.ahCloseLine)}`
+                              : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             )}
           </div>
         ) : (
@@ -562,18 +696,6 @@ export function ArchiveView({
                         ? `Sincronizza Finali (${postMatchStats.pendingTotal})`
                         : 'Consolidati'}
                   </span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={archivedMatches.length === 0}
-                  onClick={() =>
-                    exportArchivedRecordsToCSV(activeArchive.dateKey, archivedMatches)
-                  }
-                  className="inline-flex items-center gap-1 px-2.5 h-7 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 rounded transition-colors cursor-pointer"
-                >
-                  <Download className="w-3 h-3" />
-                  <span>CSV</span>
                 </button>
 
                 <button
@@ -959,13 +1081,71 @@ export function ArchiveView({
 
             {/* Historical Archived Matches Compact Table (All PPGs Visible, No PPG Deltas, Zero V/N/P Form) */}
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden transition-colors">
-              {isLoadingMatches ? (
+              {matchesError ? (
+                <div className="p-6 text-center space-y-2.5">
+                  <div className="text-xs font-medium text-rose-700 dark:text-rose-300">
+                    {matchesError}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReloadNonce((n) => n + 1)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Riprova caricamento</span>
+                  </button>
+                </div>
+              ) : isLoadingMatches ? (
                 <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
                   Caricamento partite archiviate...
                 </div>
+              ) : archivedMatches.length === 0 ? (
+                <div className="p-6 text-center space-y-2.5">
+                  <div className="text-xs text-slate-600 dark:text-slate-300 font-medium">
+                    {isArchivingCurrentDay
+                      ? archiveProgressText || 'Salvataggio partite in corso...'
+                      : `Nessuna partita ancora salvata dentro l'archivio ${activeArchive.dateKey}.`}
+                  </div>
+                  {!isArchivingCurrentDay && (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {activeArchive.dateKey === currentDayKey &&
+                        currentDayMatches.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void onArchiveCurrentDay()}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded cursor-pointer"
+                          >
+                            <Archive className="w-3.5 h-3.5" />
+                            <span>
+                              Salva partite di {currentDayKey} ({currentDayMatches.length})
+                            </span>
+                          </button>
+                        )}
+                      {onOpenDateInFeed && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenDateInFeed(activeArchive.dateKey)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded cursor-pointer"
+                        >
+                          <span>Apri {activeArchive.dateKey} in Partite</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               ) : filteredMatches.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                  Nessuna partita corrisponde ai filtri selezionati.
+                <div className="p-6 text-center space-y-2">
+                  <div className="text-xs text-slate-500 dark:text-slate-400">
+                    Nessuna partita corrisponde ai filtri selezionati ({archivedMatches.length} in archivio).
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Azzera filtri</span>
+                  </button>
                 </div>
               ) : (
                 <div className="overflow-x-auto">

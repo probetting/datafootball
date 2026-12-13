@@ -289,8 +289,7 @@ service cloud.firestore {
         isValidDateKey(dateKey) &&
         (resource == null || existing().ownerId == request.auth.uid);
 
-      allow list: if isVerifiedOwner(userId) &&
-        existing().ownerId == request.auth.uid;
+      allow list: if isVerifiedOwner(userId);
 
       allow create: if isVerifiedOwner(userId) &&
         isValidId(userId) &&
@@ -336,8 +335,7 @@ service cloud.firestore {
           hasParentArchive(userId, dateKey) &&
           (resource == null || existing().ownerId == request.auth.uid);
 
-        allow list: if isVerifiedOwner(userId) &&
-          existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId);
 
         allow create: if isVerifiedOwner(userId) &&
           isValidId(userId) &&

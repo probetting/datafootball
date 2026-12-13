@@ -99,7 +99,7 @@ export function CloudAccountModal({
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               Collega il tuo account per salvare automaticamente campionati scelti, preferiti,
               impostazioni filtri, tema e archiviare ogni giornata con risultati, PPG e quote
-              pre-match senza dover riconfigurare o ricaricare CSV.
+              pre-match senza dover riconfigurare nulla ad ogni accesso.
             </p>
             <PinLoginForm onSignInGoogle={onSignIn} onSuccess={onClose} />
           </div>

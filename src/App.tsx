@@ -5,7 +5,6 @@ import { LeagueSidebar } from './components/LeagueSidebar';
 import { MatchToolbar } from './components/MatchToolbar';
 import { MatchesTable } from './components/MatchesTable';
 import { MatchDetailDrawer } from './components/MatchDetailDrawer';
-import { CsvViewerPage } from './components/CsvViewerPage';
 import { ArchiveView } from './components/ArchiveView';
 import { CloudAccountModal } from './components/CloudAccountModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -45,11 +44,6 @@ import type {
   TeamFormSummary,
   ViewTab,
 } from './types/match';
-import {
-  exportMatchesToCSV,
-  hydrateMatchesForExport,
-} from './utils/csvExport';
-import type { CsvParsedFile } from './utils/csvImport';
 import {
   DEFAULT_SELECTED_LEAGUE_KEYS,
   getAllMatchPPGs,
@@ -321,7 +315,6 @@ export default function App() {
   const [fetchedAt, setFetchedAt] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
-  const [isExportingCsv, setIsExportingCsv] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [toolbarFiltersOpen, setToolbarFiltersOpen] = useState<boolean>(false);
 
@@ -395,13 +388,13 @@ export default function App() {
   // Sidebar & Drawer
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState<boolean>(false);
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
-  const [csvFiles, setCsvFiles] = useState<CsvParsedFile[]>([]);
 
   // Firebase Auth, Cloud Archive & Preferences Sync states
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [accountModalOpen, setAccountModalOpen] = useState<boolean>(false);
   const [archives, setArchives] = useState<DailyArchiveRecord[]>([]);
+  const [archivesError, setArchivesError] = useState<string | null>(null);
   const [selectedArchiveDateKey, setSelectedArchiveDateKey] = useState<string | null>(null);
   const [isArchivingCurrentDay, setIsArchivingCurrentDay] = useState<boolean>(false);
   const [archiveProgressText, setArchiveProgressText] = useState<string | null>(null);
@@ -665,16 +658,37 @@ export default function App() {
 
     if (!user || !isVerifiedUser) {
       setArchives([]);
+      setArchivesError(null);
       setPrefsSyncStatus('idle');
       return;
     }
 
     const uid = user.uid;
     setPrefsSyncStatus('syncing');
+    setArchivesError(null);
 
-    const unsubArchives = subscribeUserArchives(uid, (list) => {
-      setArchives(list);
-    });
+    const unsubArchives = subscribeUserArchives(
+      uid,
+      (list) => {
+        setArchives(list);
+        setArchivesError(null);
+      },
+      (err) => {
+        const msg = err.message || '';
+        if (
+          msg.includes('permission-denied') ||
+          msg.includes('Missing or insufficient permissions')
+        ) {
+          setArchivesError(
+            'Permessi Cloud non sufficienti per leggere l’archivio. Verifica l’accesso o la conferma email.'
+          );
+        } else {
+          setArchivesError(
+            'Impossibile caricare l’elenco delle giornate archiviate dal Cloud.'
+          );
+        }
+      }
+    );
 
     const unsubPrefs = subscribeUserPreferences(
       uid,
@@ -1076,6 +1090,9 @@ export default function App() {
   );
 
   const handleSelectTab = (tab: ViewTab) => {
+    if (tab === 'archive' && archives.some((a) => a.dateKey === dateKey)) {
+      setSelectedArchiveDateKey((prev) => prev ?? dateKey);
+    }
     setActiveTab(tab);
   };
 
@@ -1402,53 +1419,8 @@ export default function App() {
     captureAndApplyPreMatchFreeze,
   ]);
 
-  const handleExportCsv = useCallback(async () => {
-    if (isExportingCsv || filteredAndSortedMatches.length === 0) return;
-    setIsExportingCsv(true);
-    try {
-      const hydrated = await hydrateMatchesForExport(
-        filteredAndSortedMatches.slice(0, 300),
-        dayOffset,
-        dateKey
-      );
-      const stabilized = captureAndApplyPreMatchFreeze(
-        dateKey,
-        getTodayDateKeyRome(),
-        hydrated
-      );
-      const prefix =
-        activeTab === 'favorites' ? 'quotappg_preferiti' : 'quotappg_partite';
-      exportMatchesToCSV(dateKey || 'oggi', stabilized, prefix);
-    } finally {
-      setIsExportingCsv(false);
-    }
-  }, [
-    isExportingCsv,
-    filteredAndSortedMatches,
-    dayOffset,
-    dateKey,
-    activeTab,
-    captureAndApplyPreMatchFreeze,
-  ]);
-
   const handleCloseDrawer = useCallback(() => {
     setSelectedMatchId(null);
-  }, []);
-
-  const handleAddCsvFiles = useCallback((incoming: CsvParsedFile[]) => {
-    setCsvFiles((prev) => {
-      const incomingNames = new Set(incoming.map((f) => f.fileName));
-      const kept = prev.filter((f) => !incomingNames.has(f.fileName));
-      return [...kept, ...incoming];
-    });
-  }, []);
-
-  const handleRemoveCsvFile = useCallback((fileId: string) => {
-    setCsvFiles((prev) => prev.filter((f) => f.id !== fileId));
-  }, []);
-
-  const handleClearCsvFiles = useCallback(() => {
-    setCsvFiles([]);
   }, []);
 
   const handleSignIn = useCallback(async () => {
@@ -1470,6 +1442,7 @@ export default function App() {
       matchesInLeagueScope.length > 0 ? matchesInLeagueScope : matches;
     if (targetMatches.length === 0) return;
 
+    setSelectedArchiveDateKey(dateKey);
     setIsArchivingCurrentDay(true);
     setArchiveProgressText('Preparazione salvataggio...');
     setArchiveBannerMessage(null);
@@ -1621,20 +1594,7 @@ export default function App() {
       />
 
       <div className="flex-1 flex max-w-[1640px] w-full mx-auto">
-        {activeTab === 'history' ? (
-          <CsvViewerPage
-            files={csvFiles}
-            onAddFiles={handleAddCsvFiles}
-            onRemoveFile={handleRemoveCsvFile}
-            onClearAll={handleClearCsvFiles}
-            favorites={favorites}
-            onToggleFavorite={handleToggleFavorite}
-            ppgMode={ppgMode}
-            onPPGModeChange={handlePPGModeChange}
-            hideResults={hideResults}
-            onToggleHideResults={handleToggleHideResults}
-          />
-        ) : activeTab === 'archive' ? (
+        {activeTab === 'archive' ? (
           <ArchiveView
             user={user}
             authReady={authReady}
@@ -1658,6 +1618,11 @@ export default function App() {
             hideResults={hideResults}
             onToggleHideResults={handleToggleHideResults}
             selectedLeagueKeys={selectedLeagueKeys}
+            archivesError={archivesError}
+            onOpenDateInFeed={(targetDate) => {
+              handleSelectDateKey(targetDate);
+              setActiveTab('matches');
+            }}
           />
         ) : (
           <>
@@ -1761,7 +1726,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Compact Search + Collapsible "Filtri" Window + Live + Backtest + Contextual CSV */}
+              {/* Compact Search + Collapsible "Filtri" Window + Live + Backtest + Cloud Save */}
               <MatchToolbar
                 searchQuery={searchQuery}
                 onSearchChange={setSearchQuery}
@@ -1788,9 +1753,6 @@ export default function App() {
                 onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
                 shownCount={filteredAndSortedMatches.length}
                 totalInActiveLeagues={statsSummary.scopeTotalCount}
-                activeTab={activeTab}
-                onExportCsv={() => void handleExportCsv()}
-                isExportingCsv={isExportingCsv}
                 onArchiveCurrentDay={() => void handleArchiveCurrentDay()}
                 isArchivingCurrentDay={isArchivingCurrentDay}
                 isCurrentDayArchived={isCurrentDayArchived}
@@ -1898,7 +1860,7 @@ export default function App() {
 
       {/* Match Detail Slide-Over Drawer */}
       <MatchDetailDrawer
-        match={activeTab === 'history' || activeTab === 'archive' ? null : selectedMatch}
+        match={activeTab === 'archive' ? null : selectedMatch}
         initialPPGMode={ppgMode}
         isFavorite={selectedMatch ? favorites.has(selectedMatch.id) : false}
         onToggleFavorite={handleToggleFavorite}

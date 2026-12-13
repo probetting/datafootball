@@ -5,12 +5,12 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
-  where,
   writeBatch,
   type DocumentData,
 } from 'firebase/firestore';
@@ -254,35 +254,51 @@ export async function hydrateMatchesBeforeArchive(
   }
 
   const chunkSize = 20;
+  const chunks: MatchItem[][] = [];
   for (let i = 0; i < unhydratedItems.length; i += chunkSize) {
-    const slice = unhydratedItems.slice(i, i + chunkSize);
-    const sliceIds = slice.map((m) => m.id);
-    onProgress?.(
-      `Completamento PPG e quote (${Math.min(i + slice.length, unhydratedItems.length)}/${unhydratedItems.length})...`
-    );
-    try {
-      const data = await fetchApiJson<{ matches?: MatchItem[] }>(
-        '/api/matches/hydrate',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            matchIds: sliceIds,
-            items: slice,
-            dateKey,
-            dayOffset,
-          }),
-        },
-        { maxRetries: 2 }
-      );
-      if (data.matches) {
-        for (const updated of data.matches) {
-          cloneMap.set(updated.id, updated);
+    chunks.push(unhydratedItems.slice(i, i + chunkSize));
+  }
+
+  let completedMatches = 0;
+  const concurrency = 3;
+  for (let c = 0; c < chunks.length; c += concurrency) {
+    const wave = chunks.slice(c, c + concurrency);
+    await Promise.all(
+      wave.map(async (slice) => {
+        const sliceIds = slice.map((m) => m.id);
+        try {
+          const data = await fetchApiJson<{ matches?: MatchItem[] }>(
+            '/api/matches/hydrate',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                matchIds: sliceIds,
+                items: slice,
+                dateKey,
+                dayOffset,
+              }),
+            },
+            { maxRetries: 2 }
+          );
+          if (data.matches) {
+            for (const updated of data.matches) {
+              cloneMap.set(updated.id, updated);
+            }
+          }
+        } catch {
+          // Keep existing snapshot if network hiccups on a chunk
+        } finally {
+          completedMatches = Math.min(
+            unhydratedItems.length,
+            completedMatches + slice.length
+          );
+          onProgress?.(
+            `Completamento PPG e quote (${completedMatches}/${unhydratedItems.length})...`
+          );
         }
-      }
-    } catch {
-      // Keep existing snapshot if network hiccups on a chunk
-    }
+      })
+    );
   }
 
   return Array.from(cloneMap.values());
@@ -324,7 +340,7 @@ export async function saveDailyArchiveToCloud(params: {
   try {
     const q = query(
       collection(db, 'users', userUid, 'archives', dateKey, 'matches'),
-      where('ownerId', '==', userUid)
+      limit(650)
     );
     const snap = await getDocs(q);
     snap.forEach((docSnap) => {
@@ -463,7 +479,7 @@ export async function saveDailyArchiveToCloud(params: {
     ...toUpdate.map((rec) => ({ mode: 'update' as const, rec })),
   ];
 
-  const concurrency = 5;
+  const concurrency = 12;
   for (let i = 0; i < operations.length; i += concurrency) {
     const slice = operations.slice(i, i + concurrency);
     onProgress?.(
@@ -482,7 +498,7 @@ export async function saveDailyArchiveToCloud(params: {
           op.rec.matchId
         );
         const matchDocPath = `${matchesCollectionPath}/${op.rec.matchId}`;
-        try {
+        const writeOnce = async () => {
           if (op.mode === 'create') {
             await setDoc(mRef, {
               ...op.rec,
@@ -524,12 +540,29 @@ export async function saveDailyArchiveToCloud(params: {
               updatedAt: serverTimestamp(),
             });
           }
-        } catch (error) {
-          handleFirestoreError(
-            error,
-            op.mode === 'create' ? OperationType.CREATE : OperationType.UPDATE,
-            matchDocPath
-          );
+        };
+
+        try {
+          await writeOnce();
+        } catch (firstErr) {
+          const msg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+          if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
+            handleFirestoreError(
+              firstErr,
+              op.mode === 'create' ? OperationType.CREATE : OperationType.UPDATE,
+              matchDocPath
+            );
+          }
+          await new Promise((r) => setTimeout(r, 250));
+          try {
+            await writeOnce();
+          } catch (retryErr) {
+            handleFirestoreError(
+              retryErr,
+              op.mode === 'create' ? OperationType.CREATE : OperationType.UPDATE,
+              matchDocPath
+            );
+          }
         }
       })
     );
@@ -892,7 +925,7 @@ export async function deleteArchivedDay(userUid: string, dateKey: string): Promi
   try {
     const q = query(
       collection(db, 'users', userUid, 'archives', dateKey, 'matches'),
-      where('ownerId', '==', userUid)
+      limit(650)
     );
     const snap = await getDocs(q);
     matchIds = snap.docs.map((d) => d.id);
@@ -924,13 +957,11 @@ export async function deleteArchivedDay(userUid: string, dateKey: string): Promi
 
 export function subscribeUserArchives(
   userUid: string,
-  onData: (archives: DailyArchiveRecord[]) => void
+  onData: (archives: DailyArchiveRecord[]) => void,
+  onError?: (err: Error) => void
 ): () => void {
   const path = `users/${userUid}/archives`;
-  const q = query(
-    collection(db, 'users', userUid, 'archives'),
-    where('ownerId', '==', userUid)
-  );
+  const q = query(collection(db, 'users', userUid, 'archives'), limit(120));
 
   return onSnapshot(
     q,
@@ -940,7 +971,15 @@ export function subscribeUserArchives(
       onData(list);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        } else {
+          throw wrapped;
+        }
+      }
     }
   );
 }
@@ -948,12 +987,13 @@ export function subscribeUserArchives(
 export function subscribeArchiveMatches(
   userUid: string,
   dateKey: string,
-  onData: (matches: ArchivedMatchRecord[]) => void
+  onData: (matches: ArchivedMatchRecord[]) => void,
+  onError?: (err: Error) => void
 ): () => void {
   const path = `users/${userUid}/archives/${dateKey}/matches`;
   const q = query(
     collection(db, 'users', userUid, 'archives', dateKey, 'matches'),
-    where('ownerId', '==', userUid)
+    limit(650)
   );
 
   return onSnapshot(
@@ -968,144 +1008,17 @@ export function subscribeArchiveMatches(
       onData(list);
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        if (onError) {
+          onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+        } else {
+          throw wrapped;
+        }
+      }
     }
   );
-}
-
-function fmtNumCsv(val: number, decimals = 2): string {
-  if (val < 0 && decimals === 2) return '';
-  return val.toFixed(decimals);
-}
-
-function fmtSignedLineCsv(val: number, hasAsian: boolean): string {
-  if (!hasAsian) return '';
-  if (Math.abs(val) < 0.005) return '0';
-  return val > 0 ? `+${val.toFixed(2)}` : val.toFixed(2);
-}
-
-function escapeCsvCell(raw: string): string {
-  if (raw.includes(';') || raw.includes('"') || raw.includes('\n')) {
-    return `"${raw.replace(/"/g, '""')}"`;
-  }
-  return raw;
-}
-
-export function exportArchivedRecordsToCSV(
-  dateKey: string,
-  records: Array<Omit<ArchivedMatchRecord, 'createdAtMs' | 'updatedAtMs'>>,
-  filenamePrefix = 'quotappg_archivio'
-): void {
-  const headers = [
-    'Data',
-    'Ora',
-    'Nazione',
-    'Campionato',
-    'Squadra Casa',
-    'Pos Casa',
-    'Squadra Ospite',
-    'Pos Ospite',
-    'Stato',
-    'Gol Casa',
-    'Gol Ospite',
-    'Esito Finale',
-    'PPG Casa Overall',
-    'PPG Ospite Overall',
-    'Delta PPG Overall',
-    'PPG U5 Casa',
-    'PPG U5 Away',
-    'Delta PPG C/A',
-    'Quota 1',
-    'Quota X',
-    'Quota 2',
-    'Over 2.5',
-    'Under 2.5',
-    'Goal (BTTS Si)',
-    'No Goal (BTTS No)',
-    'Bookmaker Asian',
-    'AH Linea Apertura',
-    'AH Quota Casa Ap',
-    'AH Quota Ospite Ap',
-    'AH Linea Chiusura',
-    'AH Quota Casa Ch',
-    'AH Quota Ospite Ch',
-    'Delta Spread AH',
-    'Cambio Spread',
-    'Note',
-  ];
-
-  const lines = [headers.join(';')];
-
-  for (const r of records) {
-    const deltaPpg =
-      r.homeOverallPPG >= 0 && r.awayOverallPPG >= 0
-        ? (r.homeOverallPPG - r.awayOverallPPG).toFixed(2)
-        : '';
-
-    const deltaSplit =
-      r.homeSplitPPG >= 0 && r.awaySplitPPG >= 0
-        ? (r.homeSplitPPG - r.awaySplitPPG).toFixed(2)
-        : '';
-
-    const row = [
-      r.dateKey,
-      r.kickoffTime,
-      r.country,
-      r.leagueName,
-      r.homeTeam,
-      r.homeRank && r.homeRank > 0 ? String(r.homeRank) : '',
-      r.awayTeam,
-      r.awayRank && r.awayRank > 0 ? String(r.awayRank) : '',
-      r.status === 'finished'
-        ? 'Conclusa'
-        : r.status === 'live'
-          ? 'In corso'
-          : r.status === 'postponed'
-            ? 'Rinviata'
-            : 'Programmata',
-      r.homeScore >= 0 ? String(r.homeScore) : '',
-      r.awayScore >= 0 ? String(r.awayScore) : '',
-      r.finalResult,
-      fmtNumCsv(r.homeOverallPPG),
-      fmtNumCsv(r.awayOverallPPG),
-      deltaPpg,
-      fmtNumCsv(r.homeSplitPPG),
-      fmtNumCsv(r.awaySplitPPG),
-      deltaSplit,
-      fmtNumCsv(r.odd1),
-      fmtNumCsv(r.oddX),
-      fmtNumCsv(r.odd2),
-      fmtNumCsv(r.over25),
-      fmtNumCsv(r.under25),
-      fmtNumCsv(r.bttsYes),
-      fmtNumCsv(r.bttsNo),
-      r.ahBookmaker,
-      fmtSignedLineCsv(r.ahOpenLine, r.hasAsian),
-      fmtNumCsv(r.ahOpenHome),
-      fmtNumCsv(r.ahOpenAway),
-      fmtSignedLineCsv(r.ahCloseLine, r.hasAsian),
-      fmtNumCsv(r.ahCloseHome),
-      fmtNumCsv(r.ahCloseAway),
-      fmtSignedLineCsv(r.ahLineDelta, r.hasAsian),
-      r.ahLineShifted ? 'SI' : 'NO',
-      r.userNote,
-    ].map(escapeCsvCell);
-
-    lines.push(row.join(';'));
-  }
-
-  // Semicolon-separated with UTF-8 BOM opens cleanly in Italian Excel
-  const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], {
-    type: 'text/csv;charset=utf-8;',
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${filenamePrefix}_${dateKey}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }
 
 export function exportArchivedRecordsToJSON(
