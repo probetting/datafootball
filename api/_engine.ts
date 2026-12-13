@@ -136,12 +136,15 @@ interface DailyCacheEntry {
 }
 
 interface DailyPreMatchSnapshot {
+  hasPpgSnapshot?: boolean;
   homeRank: number | null;
   awayRank: number | null;
   homeOverall: TeamFormSummary | null;
   awayOverall: TeamFormSummary | null;
   homeSplit: TeamFormSummary | null;
   awaySplit: TeamFormSummary | null;
+  odds?: MatchOdds | null;
+  asianOdds?: AsianHandicapOdds | null;
 }
 
 const hydrationCache = new Map<string, HydrationPayload>();
@@ -242,19 +245,79 @@ function hasAnyPpgOrRank(data: {
 function recordPreMatchSnapshotForMatch(
   dateKey: string,
   match: MatchItem,
-  data: DailyPreMatchSnapshot
+  data: {
+    homeRank: number | null;
+    awayRank: number | null;
+    homeOverall: TeamFormSummary | null;
+    awayOverall: TeamFormSummary | null;
+    homeSplit: TeamFormSummary | null;
+    awaySplit: TeamFormSummary | null;
+  }
 ): void {
   if (match.status === 'finished' || !hasAnyPpgOrRank(data)) return;
   const map = getOrResetTodayPreMatchMap(dateKey);
   if (!map) return;
+  const existing = map.get(match.id);
   map.set(match.id, {
+    hasPpgSnapshot: true,
     homeRank: data.homeRank,
     awayRank: data.awayRank,
     homeOverall: data.homeOverall,
     awayOverall: data.awayOverall,
     homeSplit: data.homeSplit,
     awaySplit: data.awaySplit,
+    odds: existing?.odds ?? match.odds ?? null,
+    asianOdds: existing?.asianOdds ?? match.asianOdds ?? null,
   });
+}
+
+function recordPreMatchOddsSnapshotForMatch(
+  dateKey: string,
+  match: MatchItem
+): void {
+  if (!match.odds && !match.asianOdds) return;
+  const map = getOrResetTodayPreMatchMap(dateKey);
+  if (!map) return;
+  const existing = map.get(match.id);
+  const nextOdds = existing?.odds ?? match.odds ?? null;
+  const nextAsianOdds = existing?.asianOdds ?? match.asianOdds ?? null;
+  if (
+    existing &&
+    existing.odds === nextOdds &&
+    existing.asianOdds === nextAsianOdds
+  ) {
+    return;
+  }
+  map.set(match.id, {
+    hasPpgSnapshot: existing?.hasPpgSnapshot ?? false,
+    homeRank: existing?.homeRank ?? match.homeRank,
+    awayRank: existing?.awayRank ?? match.awayRank,
+    homeOverall: existing?.homeOverall ?? match.homeOverall,
+    awayOverall: existing?.awayOverall ?? match.awayOverall,
+    homeSplit: existing?.homeSplit ?? match.homeSplit,
+    awaySplit: existing?.awaySplit ?? match.awaySplit,
+    odds: nextOdds,
+    asianOdds: nextAsianOdds,
+  });
+}
+
+function applyAndFreezePreMatchOddsForMatch(
+  dateKey: string,
+  match: MatchItem
+): MatchItem {
+  const map = getOrResetTodayPreMatchMap(dateKey);
+  if (!map) return match;
+  const snap = map.get(match.id);
+  if (snap?.odds) {
+    match.odds = snap.odds;
+  }
+  if (snap?.asianOdds) {
+    match.asianOdds = snap.asianOdds;
+  }
+  if ((match.odds && !snap?.odds) || (match.asianOdds && !snap?.asianOdds)) {
+    recordPreMatchOddsSnapshotForMatch(dateKey, match);
+  }
+  return match;
 }
 
 function applyPreMatchSnapshotIfFinished(
@@ -264,7 +327,7 @@ function applyPreMatchSnapshotIfFinished(
   if (match.status !== 'finished') return match;
   const map = getOrResetTodayPreMatchMap(dateKey);
   const snap = map?.get(match.id);
-  if (!snap) return match;
+  if (!snap || !snap.hasPpgSnapshot) return match;
 
   match.homeRank = snap.homeRank;
   match.awayRank = snap.awayRank;
@@ -977,8 +1040,10 @@ type ScoreTrendRawOverUnderPair = {
 type ScoreTrendRawBookieData = {
   handicap1_2start?: ScoreTrendRawHandicapPair;
   odds1_2start?: ScoreTrendRawHandicapPair;
+  time1_2start?: string;
   handicapEnd1_2?: ScoreTrendRawHandicapPair;
   oddsEnd1_2?: ScoreTrendRawHandicapPair;
+  timeEnd1_2?: string;
   handicap1_5start?: ScoreTrendRawHandicapPair;
   odds1_5start?: ScoreTrendRawHandicapPair;
   handicapEnd1_5?: ScoreTrendRawHandicapPair;
@@ -1008,11 +1073,35 @@ function negateHandicapVal(val: string | number | undefined): string | number | 
   return typeof val === 'number' ? -num : String(-num);
 }
 
+function parseScoreTrendUtcTimeSec(raw?: string): number | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  const match = /^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::(\d{2}))?$/.exec(trimmed);
+  if (!match) return null;
+  const iso = `${match[1]}T${match[2]}:${match[3] || '00'}Z`;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+function isScoreTrendClosingAfterKickoff(
+  bkData: ScoreTrendRawBookieData | undefined,
+  kickoffTs: number,
+  nowSec: number
+): boolean {
+  if (!bkData || !kickoffTs || kickoffTs > nowSec) return false;
+  const endTs = parseScoreTrendUtcTimeSec(bkData.timeEnd1_2);
+  return endTs !== null && endTs > kickoffTs + 900;
+}
+
 function extractScoreTrendTriplet(
-  bkData: ScoreTrendRawBookieData | undefined
+  bkData: ScoreTrendRawBookieData | undefined,
+  allowStart = true
 ): { home: number; draw: number; away: number } | null {
   if (!bkData) return null;
-  for (const field of ['start1_1', 'current1_1', 'open1_1'] as const) {
+  const fields = allowStart
+    ? (['start1_1', 'open1_1'] as const)
+    : (['open1_1'] as const);
+  for (const field of fields) {
     const t = bkData[field];
     const home = parseOddNum(t?.home);
     const draw = parseOddNum(t?.draw);
@@ -1081,54 +1170,78 @@ function alignScoreTrendSbobetIfInverted(
 
 function parseAsianBookieEntry(
   bkData: ScoreTrendRawBookieData | undefined,
-  label: string
-): AsianBookmakerLine | null {
+  label: string,
+  kickoffTs: number,
+  nowSec: number
+): { line: AsianBookmakerLine; closingLeaked: boolean } | null {
   if (!bkData) return null;
 
   const openLine = Number(bkData.handicap1_2start?.home);
   const openHome = Number(bkData.odds1_2start?.home);
   const openAway = Number(bkData.odds1_2start?.away);
-  const closeLine = Number(bkData.handicapEnd1_2?.home);
-  const closeHome = Number(bkData.oddsEnd1_2?.home);
-  const closeAway = Number(bkData.oddsEnd1_2?.away);
-
   if (
     !Number.isFinite(openLine) ||
     !Number.isFinite(openHome) ||
     !Number.isFinite(openAway) ||
-    !Number.isFinite(closeLine) ||
-    !Number.isFinite(closeHome) ||
-    !Number.isFinite(closeAway) ||
     openHome <= 1 ||
-    openAway <= 1 ||
-    closeHome <= 1 ||
-    closeAway <= 1
+    openAway <= 1
   ) {
     return null;
   }
 
+  const closingLeaked = isScoreTrendClosingAfterKickoff(bkData, kickoffTs, nowSec);
+  const rawCloseLine = Number(bkData.handicapEnd1_2?.home);
+  const rawCloseHome = Number(bkData.oddsEnd1_2?.home);
+  const rawCloseAway = Number(bkData.oddsEnd1_2?.away);
+
+  const hasValidClose =
+    !closingLeaked &&
+    Number.isFinite(rawCloseLine) &&
+    Number.isFinite(rawCloseHome) &&
+    Number.isFinite(rawCloseAway) &&
+    rawCloseHome > 1 &&
+    rawCloseAway > 1;
+
+  const closeLine = hasValidClose ? rawCloseLine : openLine;
+  const closeHome = hasValidClose ? rawCloseHome : openHome;
+  const closeAway = hasValidClose ? rawCloseAway : openAway;
+
   const lineDelta = Number((closeLine - openLine).toFixed(2));
   return {
-    bookmaker: label,
-    openLine: Number(openLine.toFixed(2)),
-    openHome: Number(openHome.toFixed(2)),
-    openAway: Number(openAway.toFixed(2)),
-    closeLine: Number(closeLine.toFixed(2)),
-    closeHome: Number(closeHome.toFixed(2)),
-    closeAway: Number(closeAway.toFixed(2)),
-    lineDelta,
-    lineShifted: Math.abs(lineDelta) >= 0.01,
+    closingLeaked,
+    line: {
+      bookmaker: label,
+      openLine: Number(openLine.toFixed(2)),
+      openHome: Number(openHome.toFixed(2)),
+      openAway: Number(openAway.toFixed(2)),
+      closeLine: Number(closeLine.toFixed(2)),
+      closeHome: Number(closeHome.toFixed(2)),
+      closeAway: Number(closeAway.toFixed(2)),
+      lineDelta,
+      lineShifted: Math.abs(lineDelta) >= 0.01,
+    },
   };
 }
 
 function parseScoreTrend1X2Odds(
-  data: Record<string, ScoreTrendRawBookieData>
+  data: Record<string, ScoreTrendRawBookieData>,
+  kickoffTs: number,
+  nowSec: number
 ): MatchOdds | null {
-  const priorityOrder: Array<{ key: string; label: string }> = [
-    { key: 'PinnacleSports', label: 'Pinnacle' },
-    { key: 'Bet365', label: 'Bet365' },
-    { key: 'SBOBET', label: 'SBOBET' },
-  ];
+  const isStarted = kickoffTs > 0 && kickoffTs <= nowSec;
+  // Once a match has kicked off, ScoreTrend mirrors live current1_* into PinnacleSports.start1_*,
+  // whereas Bet365 and SBOBET keep genuine pre-match closing start1_* lines.
+  const priorityOrder: Array<{ key: string; label: string }> = isStarted
+    ? [
+        { key: 'Bet365', label: 'Bet365' },
+        { key: 'SBOBET', label: 'SBOBET' },
+        { key: 'PinnacleSports', label: 'Pinnacle' },
+      ]
+    : [
+        { key: 'PinnacleSports', label: 'Pinnacle' },
+        { key: 'Bet365', label: 'Bet365' },
+        { key: 'SBOBET', label: 'SBOBET' },
+      ];
 
   let odd1: number | null = null;
   let oddX: number | null = null;
@@ -1142,7 +1255,10 @@ function parseScoreTrend1X2Odds(
     const entry = data[bk.key];
     if (!entry) continue;
 
-    const closeTriplet = extractScoreTrendTriplet(entry);
+    const allowStart =
+      !(isStarted && bk.key === 'PinnacleSports') &&
+      !isScoreTrendClosingAfterKickoff(entry, kickoffTs, nowSec);
+    const closeTriplet = extractScoreTrendTriplet(entry, allowStart);
     if (closeTriplet) {
       odd1 = closeTriplet.home;
       oddX = closeTriplet.draw;
@@ -1161,16 +1277,17 @@ function parseScoreTrend1X2Odds(
     const entry = data[bk.key];
     if (!entry) continue;
 
+    const allowStart =
+      !(isStarted && bk.key === 'PinnacleSports') &&
+      !isScoreTrendClosingAfterKickoff(entry, kickoffTs, nowSec);
     const endLine = Number(entry.handicap1_3end?.over);
-    if (endLine === 2.5) {
+    if (allowStart && endLine === 2.5) {
       const ov =
         parseOddNum(entry.start1_3?.over) ??
-        parseOddNum(entry.od1_3end?.over) ??
-        parseOddNum(entry.current1_3?.over);
+        parseOddNum(entry.od1_3end?.over);
       const un =
         parseOddNum(entry.start1_3?.under) ??
-        parseOddNum(entry.od1_3end?.under) ??
-        parseOddNum(entry.current1_3?.under);
+        parseOddNum(entry.od1_3end?.under);
       if (ov !== null && un !== null) {
         over25 = ov;
         under25 = un;
@@ -1262,6 +1379,7 @@ async function fetchScoreTrendEntriesByDateStr(
       if (!Array.isArray(rawList)) return existing?.items ?? [];
 
       const parsedEntries: ScoreTrendMatchEntry[] = [];
+      const nowSec = Math.floor(Date.now() / 1000);
       // Exact 3-row visual order on AsianTrend (asianodds.scoretrend.net):
       // 1. Bet365 (riga sopra)
       // 2. Pinnacle (la riga nel mezzo — primary!)
@@ -1281,16 +1399,41 @@ async function fetchScoreTrendEntriesByDateStr(
 
         const alignedData = alignScoreTrendSbobetIfInverted(item.data, leagueName);
 
-        const pinnacleLine = parseAsianBookieEntry(
+        const pinnacleParsed = parseAsianBookieEntry(
           alignedData.PinnacleSports,
-          'Pinnacle'
+          'Pinnacle',
+          ts,
+          nowSec
         );
-        const bet365Line = parseAsianBookieEntry(alignedData.Bet365, 'Bet365');
-        const sbobetLine = parseAsianBookieEntry(alignedData.SBOBET, 'SBOBET');
+        const bet365Parsed = parseAsianBookieEntry(
+          alignedData.Bet365,
+          'Bet365',
+          ts,
+          nowSec
+        );
+        const sbobetParsed = parseAsianBookieEntry(
+          alignedData.SBOBET,
+          'SBOBET',
+          ts,
+          nowSec
+        );
 
-        // Prefer Pinnacle (middle row on AsianTrend); fall back to SBOBET / Bet365 only if Pinnacle hasn't opened
-        const primaryLine = pinnacleLine || sbobetLine || bet365Line;
-        const odds = parseScoreTrend1X2Odds(alignedData);
+        // Prefer Pinnacle pre-match line; if Pinnacle leaked live End odds after kickoff, prefer clean pre-match SBOBET/Bet365
+        const primaryLine =
+          (pinnacleParsed && !pinnacleParsed.closingLeaked
+            ? pinnacleParsed.line
+            : null) ||
+          (sbobetParsed && !sbobetParsed.closingLeaked
+            ? sbobetParsed.line
+            : null) ||
+          (bet365Parsed && !bet365Parsed.closingLeaked
+            ? bet365Parsed.line
+            : null) ||
+          pinnacleParsed?.line ||
+          sbobetParsed?.line ||
+          bet365Parsed?.line ||
+          null;
+        const odds = parseScoreTrend1X2Odds(alignedData, ts, nowSec);
         if (!primaryLine && !odds) continue;
 
         let asianOdds: AsianHandicapOdds | null = null;
@@ -1299,10 +1442,10 @@ async function fetchScoreTrendEntriesByDateStr(
           for (const bk of bookieOrder) {
             const parsed =
               bk.key === 'PinnacleSports'
-                ? pinnacleLine
+                ? pinnacleParsed?.line
                 : bk.key === 'Bet365'
-                  ? bet365Line
-                  : sbobetLine;
+                  ? bet365Parsed?.line
+                  : sbobetParsed?.line;
             if (parsed) {
               bookmakerLines.push(parsed);
             }
@@ -1342,7 +1485,7 @@ async function fetchScoreTrendEntriesByDateStr(
           leagueNorm: normalizeLeagueText(leagueName),
           isWomen: isWomenContext(contextStr),
           isDedicatedYouthLeague: leagueYouth,
-          hasPinnacle: Boolean(pinnacleLine),
+          hasPinnacle: Boolean(pinnacleParsed),
           home: homeInfo,
           away: awayInfo,
           odds,
@@ -1934,7 +2077,7 @@ function applyHydrationToMatch(
 
   const snapMap = getOrResetTodayPreMatchMap(effectiveDateKey);
   const frozen = snapMap?.get(match.id);
-  if (frozen) {
+  if (frozen && frozen.hasPpgSnapshot) {
     match.homeRank = frozen.homeRank;
     match.awayRank = frozen.awayRank;
     match.homeOverall = frozen.homeOverall;
@@ -2361,6 +2504,7 @@ export async function getDailyMatchesByDateKey(
   const existing = dailyCache.get(targetDateKey);
   if (existing) {
     for (const prevMatch of existing.matches) {
+      recordPreMatchOddsSnapshotForMatch(targetDateKey, prevMatch);
       if (prevMatch.hydrated && prevMatch.status !== 'finished') {
         recordPreMatchSnapshotForMatch(targetDateKey, prevMatch, {
           homeRank: prevMatch.homeRank,
@@ -2376,6 +2520,7 @@ export async function getDailyMatchesByDateKey(
 
   if (!forceRefresh && existing && Date.now() - existing.fetchedAt < DAILY_TTL_MS) {
     for (const m of existing.matches) {
+      applyAndFreezePreMatchOddsForMatch(targetDateKey, m);
       if (!m.hydrated) {
         const h = hydrationCache.get(m.id);
         if (h) applyHydrationToMatch(m, h, targetDateKey);
@@ -2406,6 +2551,7 @@ export async function getDailyMatchesByDateKey(
     const scoreTrendMatchedCount = attachScoreTrendToMatches(matches, stEntries);
 
     for (const m of matches) {
+      applyAndFreezePreMatchOddsForMatch(targetDateKey, m);
       if (m.hydrated && m.status !== 'finished') {
         recordPreMatchSnapshotForMatch(targetDateKey, m, {
           homeRank: m.homeRank,
@@ -2726,38 +2872,37 @@ export async function handleSyncResults(
       );
 
       const status = directRes.status || 'scheduled';
-      const frozenSnap =
-        status === 'finished'
-          ? getOrResetTodayPreMatchMap(rawDateKey)?.get(item.matchId)
-          : undefined;
+      const todaySnap = getOrResetTodayPreMatchMap(rawDateKey)?.get(item.matchId);
+      const frozenPpg =
+        status === 'finished' && todaySnap?.hasPpgSnapshot ? todaySnap : undefined;
 
       synced.push({
         matchId: item.matchId,
         status,
         homeScore: directRes.homeScore,
         awayScore: directRes.awayScore,
-        homeRank: frozenSnap ? frozenSnap.homeRank : ranksRes.homeRank,
-        awayRank: frozenSnap ? frozenSnap.awayRank : ranksRes.awayRank,
-        homeOverallPPG: frozenSnap
-          ? (frozenSnap.homeOverall?.ppg ?? null)
+        homeRank: frozenPpg ? frozenPpg.homeRank : ranksRes.homeRank,
+        awayRank: frozenPpg ? frozenPpg.awayRank : ranksRes.awayRank,
+        homeOverallPPG: frozenPpg
+          ? (frozenPpg.homeOverall?.ppg ?? null)
           : (formRes.homeOverall?.ppg ?? null),
-        awayOverallPPG: frozenSnap
-          ? (frozenSnap.awayOverall?.ppg ?? null)
+        awayOverallPPG: frozenPpg
+          ? (frozenPpg.awayOverall?.ppg ?? null)
           : (formRes.awayOverall?.ppg ?? null),
-        homeSplitPPG: frozenSnap
-          ? (frozenSnap.homeSplit?.ppg ?? null)
+        homeSplitPPG: frozenPpg
+          ? (frozenPpg.homeSplit?.ppg ?? null)
           : (formRes.homeSplit?.ppg ?? null),
-        awaySplitPPG: frozenSnap
-          ? (frozenSnap.awaySplit?.ppg ?? null)
+        awaySplitPPG: frozenPpg
+          ? (frozenPpg.awaySplit?.ppg ?? null)
           : (formRes.awaySplit?.ppg ?? null),
-        homeForm: frozenSnap
-          ? (frozenSnap.homeOverall?.form.join('-') ?? '')
+        homeForm: frozenPpg
+          ? (frozenPpg.homeOverall?.form.join('-') ?? '')
           : (formRes.homeOverall?.form.join('-') ?? ''),
-        awayForm: frozenSnap
-          ? (frozenSnap.awayOverall?.form.join('-') ?? '')
+        awayForm: frozenPpg
+          ? (frozenPpg.awayOverall?.form.join('-') ?? '')
           : (formRes.awayOverall?.form.join('-') ?? ''),
-        odds: stMarkets.odds,
-        asianOdds: stMarkets.asianOdds,
+        odds: todaySnap?.odds ?? stMarkets.odds,
+        asianOdds: todaySnap?.asianOdds ?? stMarkets.asianOdds,
       });
     });
 

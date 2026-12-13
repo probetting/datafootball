@@ -11,7 +11,9 @@ import { MatchDetailDrawer } from './components/MatchDetailDrawer';
 import { CsvViewerPage } from './components/CsvViewerPage';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import type {
+  AsianHandicapOdds,
   MatchItem,
+  MatchOdds,
   MatchesResponse,
   PPGMode,
   SortDirection,
@@ -50,12 +52,15 @@ const HIDE_RESULTS_STORAGE_KEY = 'quotappg_hide_results_v1';
 const DAILY_PREMATCH_SNAPSHOT_KEY = 'quotappg_daily_prematch_snapshot_v1';
 
 interface DailyPreMatchSnapshotItem {
+  hasPpgSnapshot?: boolean;
   homeRank: number | null;
   awayRank: number | null;
   homeOverall: TeamFormSummary | null;
   awayOverall: TeamFormSummary | null;
   homeSplit: TeamFormSummary | null;
   awaySplit: TeamFormSummary | null;
+  odds?: MatchOdds | null;
+  asianOdds?: AsianHandicapOdds | null;
 }
 
 interface DailyPreMatchSnapshotStore {
@@ -63,7 +68,14 @@ interface DailyPreMatchSnapshotStore {
   items: Record<string, DailyPreMatchSnapshotItem>;
 }
 
-function hasSnapshotPpgOrRank(m: MatchItem): boolean {
+function hasSnapshotPpgOrRank(m: {
+  homeRank: number | null;
+  awayRank: number | null;
+  homeOverall: TeamFormSummary | null;
+  awayOverall: TeamFormSummary | null;
+  homeSplit: TeamFormSummary | null;
+  awaySplit: TeamFormSummary | null;
+}): boolean {
   return (
     m.homeOverall !== null ||
     m.awayOverall !== null ||
@@ -105,12 +117,15 @@ function writeDailyPreMatchSnapshot(store: DailyPreMatchSnapshotStore): void {
       const compactItems: Record<string, DailyPreMatchSnapshotItem> = {};
       for (const [id, item] of Object.entries(store.items)) {
         compactItems[id] = {
+          hasPpgSnapshot: item.hasPpgSnapshot,
           homeRank: item.homeRank,
           awayRank: item.awayRank,
           homeOverall: stripRecentMatchesForStorage(item.homeOverall),
           awayOverall: stripRecentMatchesForStorage(item.awayOverall),
           homeSplit: stripRecentMatchesForStorage(item.homeSplit),
           awaySplit: stripRecentMatchesForStorage(item.awaySplit),
+          odds: item.odds ?? null,
+          asianOdds: item.asianOdds ?? null,
         };
       }
       localStorage.setItem(
@@ -118,7 +133,30 @@ function writeDailyPreMatchSnapshot(store: DailyPreMatchSnapshotStore): void {
         JSON.stringify({ dateKey: store.dateKey, items: compactItems })
       );
     } catch {
-      // Ignore storage quota errors
+      try {
+        const ultraCompactItems: Record<string, DailyPreMatchSnapshotItem> = {};
+        for (const [id, item] of Object.entries(store.items)) {
+          ultraCompactItems[id] = {
+            hasPpgSnapshot: item.hasPpgSnapshot,
+            homeRank: item.homeRank,
+            awayRank: item.awayRank,
+            homeOverall: stripRecentMatchesForStorage(item.homeOverall),
+            awayOverall: stripRecentMatchesForStorage(item.awayOverall),
+            homeSplit: stripRecentMatchesForStorage(item.homeSplit),
+            awaySplit: stripRecentMatchesForStorage(item.awaySplit),
+            odds: item.odds ?? null,
+            asianOdds: item.asianOdds
+              ? { ...item.asianOdds, bookmakers: [] }
+              : null,
+          };
+        }
+        localStorage.setItem(
+          DAILY_PREMATCH_SNAPSHOT_KEY,
+          JSON.stringify({ dateKey: store.dateKey, items: ultraCompactItems })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
     }
   }
 }
@@ -294,38 +332,42 @@ export default function App() {
       const items = { ...preMatchSnapshotRef.current.items };
       let changed = false;
 
+      const recordMatchIntoSnapshot = (m: MatchItem) => {
+        const existing = items[m.id];
+        const canUpdatePpg =
+          m.hydrated && m.status !== 'finished' && hasSnapshotPpgOrRank(m);
+        const lockedOdds = existing?.odds ?? m.odds ?? null;
+        const lockedAsian = existing?.asianOdds ?? m.asianOdds ?? null;
+        const oddsAdded =
+          Boolean(lockedOdds && !existing?.odds) ||
+          Boolean(lockedAsian && !existing?.asianOdds);
+
+        if (!canUpdatePpg && !oddsAdded) return;
+
+        items[m.id] = {
+          hasPpgSnapshot: canUpdatePpg
+            ? true
+            : (existing?.hasPpgSnapshot ?? (existing ? hasSnapshotPpgOrRank(existing) : false)),
+          homeRank: canUpdatePpg ? m.homeRank : (existing?.homeRank ?? null),
+          awayRank: canUpdatePpg ? m.awayRank : (existing?.awayRank ?? null),
+          homeOverall: canUpdatePpg ? m.homeOverall : (existing?.homeOverall ?? null),
+          awayOverall: canUpdatePpg ? m.awayOverall : (existing?.awayOverall ?? null),
+          homeSplit: canUpdatePpg ? m.homeSplit : (existing?.homeSplit ?? null),
+          awaySplit: canUpdatePpg ? m.awaySplit : (existing?.awaySplit ?? null),
+          odds: lockedOdds,
+          asianOdds: lockedAsian,
+        };
+        changed = true;
+      };
+
       if (matchesDateKeyRef.current === freshToday) {
         for (const prevM of matchesRef.current) {
-          if (
-            prevM.hydrated &&
-            prevM.status !== 'finished' &&
-            hasSnapshotPpgOrRank(prevM)
-          ) {
-            items[prevM.id] = {
-              homeRank: prevM.homeRank,
-              awayRank: prevM.awayRank,
-              homeOverall: prevM.homeOverall,
-              awayOverall: prevM.awayOverall,
-              homeSplit: prevM.homeSplit,
-              awaySplit: prevM.awaySplit,
-            };
-            changed = true;
-          }
+          recordMatchIntoSnapshot(prevM);
         }
       }
 
       for (const m of incomingMatches) {
-        if (m.hydrated && m.status !== 'finished' && hasSnapshotPpgOrRank(m)) {
-          items[m.id] = {
-            homeRank: m.homeRank,
-            awayRank: m.awayRank,
-            homeOverall: m.homeOverall,
-            awayOverall: m.awayOverall,
-            homeSplit: m.homeSplit,
-            awaySplit: m.awaySplit,
-          };
-          changed = true;
-        }
+        recordMatchIntoSnapshot(m);
       }
 
       if (changed) {
@@ -334,18 +376,42 @@ export default function App() {
       }
 
       return incomingMatches.map((m) => {
-        if (m.status !== 'finished') return m;
         const snap = items[m.id];
         if (!snap) return m;
+
+        const frozenOdds = snap.odds ?? m.odds;
+        const frozenAsianOdds = snap.asianOdds ?? m.asianOdds;
+        const applyFinishedPpg =
+          m.status === 'finished' &&
+          (snap.hasPpgSnapshot ?? hasSnapshotPpgOrRank(snap));
+
+        if (
+          !applyFinishedPpg &&
+          frozenOdds === m.odds &&
+          frozenAsianOdds === m.asianOdds
+        ) {
+          return m;
+        }
+
+        if (applyFinishedPpg) {
+          return {
+            ...m,
+            hydrated: true,
+            homeRank: snap.homeRank,
+            awayRank: snap.awayRank,
+            homeOverall: snap.homeOverall,
+            awayOverall: snap.awayOverall,
+            homeSplit: snap.homeSplit,
+            awaySplit: snap.awaySplit,
+            odds: frozenOdds,
+            asianOdds: frozenAsianOdds,
+          };
+        }
+
         return {
           ...m,
-          hydrated: true,
-          homeRank: snap.homeRank,
-          awayRank: snap.awayRank,
-          homeOverall: snap.homeOverall,
-          awayOverall: snap.awayOverall,
-          homeSplit: snap.homeSplit,
-          awaySplit: snap.awaySplit,
+          odds: frozenOdds,
+          asianOdds: frozenAsianOdds,
         };
       });
     },
