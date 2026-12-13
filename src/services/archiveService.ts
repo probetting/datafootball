@@ -297,7 +297,7 @@ export async function saveDailyArchiveToCloud(params: {
   onProgress?: (msg: string) => void;
 }): Promise<{ savedCount: number; lockedFinishedSkipped: number }> {
   const { userUid, dateKey, dateLabel, dayOffset, matchesToSave, onProgress } = params;
-  const cappedMatches = matchesToSave.slice(0, 400);
+  const cappedMatches = matchesToSave.slice(0, 600);
 
   // Step 1: Hydrate any unhydrated matches so PPG & odds are stored completely
   const hydratedMatches = await hydrateMatchesBeforeArchive(
@@ -368,15 +368,40 @@ export async function saveDailyArchiveToCloud(params: {
       m,
       prev?.userNote ?? ''
     );
-    if (prev && mapped.status === 'finished') {
-      if ((prev.homeRank ?? -1) > 0) mapped.homeRank = prev.homeRank;
-      if ((prev.awayRank ?? -1) > 0) mapped.awayRank = prev.awayRank;
-      if (prev.homeOverallPPG >= 0) mapped.homeOverallPPG = prev.homeOverallPPG;
-      if (prev.awayOverallPPG >= 0) mapped.awayOverallPPG = prev.awayOverallPPG;
-      if (prev.homeSplitPPG >= 0) mapped.homeSplitPPG = prev.homeSplitPPG;
-      if (prev.awaySplitPPG >= 0) mapped.awaySplitPPG = prev.awaySplitPPG;
-      if (prev.homeForm) mapped.homeForm = prev.homeForm;
-      if (prev.awayForm) mapped.awayForm = prev.awayForm;
+    if (prev) {
+      // Never overwrite already-captured pre-match 1X2 / O-U / BTTS odds
+      if (prev.odd1 > 1) {
+        mapped.odd1 = prev.odd1;
+        mapped.oddX = prev.oddX;
+        mapped.odd2 = prev.odd2;
+        mapped.over25 = prev.over25;
+        mapped.under25 = prev.under25;
+        mapped.bttsYes = prev.bttsYes;
+        mapped.bttsNo = prev.bttsNo;
+      }
+      // Never overwrite already-captured pre-match Asian Handicap lines
+      if (prev.hasAsian) {
+        mapped.hasAsian = true;
+        mapped.ahBookmaker = prev.ahBookmaker;
+        mapped.ahOpenLine = prev.ahOpenLine;
+        mapped.ahOpenHome = prev.ahOpenHome;
+        mapped.ahOpenAway = prev.ahOpenAway;
+        mapped.ahCloseLine = prev.ahCloseLine;
+        mapped.ahCloseHome = prev.ahCloseHome;
+        mapped.ahCloseAway = prev.ahCloseAway;
+        mapped.ahLineDelta = prev.ahLineDelta;
+        mapped.ahLineShifted = prev.ahLineShifted;
+      }
+      if (mapped.status === 'finished') {
+        if ((prev.homeRank ?? -1) > 0) mapped.homeRank = prev.homeRank;
+        if ((prev.awayRank ?? -1) > 0) mapped.awayRank = prev.awayRank;
+        if (prev.homeOverallPPG >= 0) mapped.homeOverallPPG = prev.homeOverallPPG;
+        if (prev.awayOverallPPG >= 0) mapped.awayOverallPPG = prev.awayOverallPPG;
+        if (prev.homeSplitPPG >= 0) mapped.homeSplitPPG = prev.homeSplitPPG;
+        if (prev.awaySplitPPG >= 0) mapped.awaySplitPPG = prev.awaySplitPPG;
+        if (prev.homeForm) mapped.homeForm = prev.homeForm;
+        if (prev.awayForm) mapped.awayForm = prev.awayForm;
+      }
     }
     mergedForSummary.set(matchId, mapped);
 
@@ -550,6 +575,8 @@ export async function syncArchivedDayResults(params: {
             kickoffTimestamp: m.kickoffTimestamp,
             homeTeam: m.homeTeam,
             awayTeam: m.awayTeam,
+            leagueName: m.leagueName,
+            countryRaw: m.country,
           })),
         }),
       },
@@ -644,31 +671,94 @@ export async function syncArchivedDayResults(params: {
           : synced.awayForm
             ? clampString(synced.awayForm, 16, prev.awayForm)
             : prev.awayForm,
-      odd1: synced.odds?.odd1 ? clampNum(synced.odds.odd1, 1.01, 1000, prev.odd1) : prev.odd1,
-      oddX: synced.odds?.oddX ? clampNum(synced.odds.oddX, 1.01, 1000, prev.oddX) : prev.oddX,
-      odd2: synced.odds?.odd2 ? clampNum(synced.odds.odd2, 1.01, 1000, prev.odd2) : prev.odd2,
-      over25: synced.odds?.over25
-        ? clampNum(synced.odds.over25, 1.01, 1000, prev.over25)
-        : prev.over25,
-      under25: synced.odds?.under25
-        ? clampNum(synced.odds.under25, 1.01, 1000, prev.under25)
-        : prev.under25,
-      bttsYes: synced.odds?.bttsYes
-        ? clampNum(synced.odds.bttsYes, 1.01, 1000, prev.bttsYes)
-        : prev.bttsYes,
-      bttsNo: synced.odds?.bttsNo
-        ? clampNum(synced.odds.bttsNo, 1.01, 1000, prev.bttsNo)
-        : prev.bttsNo,
+      odd1:
+        prev.odd1 > 1
+          ? prev.odd1
+          : synced.odds?.odd1
+            ? clampNum(synced.odds.odd1, 1.01, 1000, prev.odd1)
+            : prev.odd1,
+      oddX:
+        prev.oddX > 1
+          ? prev.oddX
+          : synced.odds?.oddX
+            ? clampNum(synced.odds.oddX, 1.01, 1000, prev.oddX)
+            : prev.oddX,
+      odd2:
+        prev.odd2 > 1
+          ? prev.odd2
+          : synced.odds?.odd2
+            ? clampNum(synced.odds.odd2, 1.01, 1000, prev.odd2)
+            : prev.odd2,
+      over25:
+        prev.over25 > 1
+          ? prev.over25
+          : synced.odds?.over25
+            ? clampNum(synced.odds.over25, 1.01, 1000, prev.over25)
+            : prev.over25,
+      under25:
+        prev.under25 > 1
+          ? prev.under25
+          : synced.odds?.under25
+            ? clampNum(synced.odds.under25, 1.01, 1000, prev.under25)
+            : prev.under25,
+      bttsYes:
+        prev.bttsYes > 1
+          ? prev.bttsYes
+          : synced.odds?.bttsYes
+            ? clampNum(synced.odds.bttsYes, 1.01, 1000, prev.bttsYes)
+            : prev.bttsYes,
+      bttsNo:
+        prev.bttsNo > 1
+          ? prev.bttsNo
+          : synced.odds?.bttsNo
+            ? clampNum(synced.odds.bttsNo, 1.01, 1000, prev.bttsNo)
+            : prev.bttsNo,
       hasAsian,
-      ahBookmaker: ah ? clampString(ah.bookmaker, 60, prev.ahBookmaker) : prev.ahBookmaker,
-      ahOpenLine: ah ? clampNum(ah.openLine, -20, 20, prev.ahOpenLine) : prev.ahOpenLine,
-      ahOpenHome: ah ? clampNum(ah.openHome, 1.01, 100, prev.ahOpenHome) : prev.ahOpenHome,
-      ahOpenAway: ah ? clampNum(ah.openAway, 1.01, 100, prev.ahOpenAway) : prev.ahOpenAway,
-      ahCloseLine: ah ? clampNum(ah.closeLine, -20, 20, prev.ahCloseLine) : prev.ahCloseLine,
-      ahCloseHome: ah ? clampNum(ah.closeHome, 1.01, 100, prev.ahCloseHome) : prev.ahCloseHome,
-      ahCloseAway: ah ? clampNum(ah.closeAway, 1.01, 100, prev.ahCloseAway) : prev.ahCloseAway,
-      ahLineDelta: ah ? clampNum(ah.lineDelta, -20, 20, prev.ahLineDelta) : prev.ahLineDelta,
-      ahLineShifted: ah ? Boolean(ah.lineShifted) : prev.ahLineShifted,
+      ahBookmaker: prev.hasAsian
+        ? prev.ahBookmaker
+        : ah
+          ? clampString(ah.bookmaker, 60, prev.ahBookmaker)
+          : prev.ahBookmaker,
+      ahOpenLine: prev.hasAsian
+        ? prev.ahOpenLine
+        : ah
+          ? clampNum(ah.openLine, -20, 20, prev.ahOpenLine)
+          : prev.ahOpenLine,
+      ahOpenHome: prev.hasAsian
+        ? prev.ahOpenHome
+        : ah
+          ? clampNum(ah.openHome, 1.01, 100, prev.ahOpenHome)
+          : prev.ahOpenHome,
+      ahOpenAway: prev.hasAsian
+        ? prev.ahOpenAway
+        : ah
+          ? clampNum(ah.openAway, 1.01, 100, prev.ahOpenAway)
+          : prev.ahOpenAway,
+      ahCloseLine: prev.hasAsian
+        ? prev.ahCloseLine
+        : ah
+          ? clampNum(ah.closeLine, -20, 20, prev.ahCloseLine)
+          : prev.ahCloseLine,
+      ahCloseHome: prev.hasAsian
+        ? prev.ahCloseHome
+        : ah
+          ? clampNum(ah.closeHome, 1.01, 100, prev.ahCloseHome)
+          : prev.ahCloseHome,
+      ahCloseAway: prev.hasAsian
+        ? prev.ahCloseAway
+        : ah
+          ? clampNum(ah.closeAway, 1.01, 100, prev.ahCloseAway)
+          : prev.ahCloseAway,
+      ahLineDelta: prev.hasAsian
+        ? prev.ahLineDelta
+        : ah
+          ? clampNum(ah.lineDelta, -20, 20, prev.ahLineDelta)
+          : prev.ahLineDelta,
+      ahLineShifted: prev.hasAsian
+        ? prev.ahLineShifted
+        : ah
+          ? Boolean(ah.lineShifted)
+          : prev.ahLineShifted,
     };
 
     allUpdatedRecords.push(merged);
@@ -767,6 +857,27 @@ export async function updateArchiveNotes(
       notes: clampString(notes, 1000, ''),
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateArchivedMatchNote(
+  userUid: string,
+  dateKey: string,
+  matchId: string,
+  userNote: string
+): Promise<void> {
+  const safeMatchId = sanitizeId(matchId);
+  const path = `users/${userUid}/archives/${dateKey}/matches/${safeMatchId}`;
+  try {
+    await updateDoc(
+      doc(db, 'users', userUid, 'archives', dateKey, 'matches', safeMatchId),
+      {
+        userNote: clampString(userNote, 500, ''),
+        updatedAt: serverTimestamp(),
+      }
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

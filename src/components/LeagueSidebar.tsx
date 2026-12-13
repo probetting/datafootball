@@ -25,6 +25,7 @@ interface LeagueSidebarProps {
   onOnlyCheckedLeaguesChange: (val: boolean) => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  isCloudSynced?: boolean;
 }
 
 export function LeagueSidebar({
@@ -39,6 +40,7 @@ export function LeagueSidebar({
   onOnlyCheckedLeaguesChange,
   mobileOpen,
   onCloseMobile,
+  isCloudSynced = false,
 }: LeagueSidebarProps) {
   const [leagueSearch, setLeagueSearch] = useState('');
   const [sidebarTab, setSidebarTab] = useState<'all' | 'checked'>('all');
@@ -172,12 +174,28 @@ export function LeagueSidebar({
       {/* Compact Top Controls */}
       <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 space-y-2">
         <div className="flex items-center justify-between gap-1.5">
-          <div>
-            <h2 className="font-display text-[11px] font-bold text-slate-900 dark:text-slate-100">
-              Campionati
-            </h2>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <h2 className="font-display text-[11px] font-bold text-slate-900 dark:text-slate-100">
+                Campionati
+              </h2>
+              <span
+                title={
+                  isCloudSynced
+                    ? 'Selezione memorizzata automaticamente in locale e su Cloud'
+                    : 'Selezione memorizzata automaticamente in questo browser'
+                }
+                className={`text-[9px] font-semibold px-1 py-0.2 rounded-xs ${
+                  isCloudSynced
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {isCloudSynced ? 'Cloud' : 'Locale'}
+              </span>
+            </div>
             <p className="text-[10px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-              {activeTodayCount} oggi · {selectedLeagueKeys.size} salvati
+              {activeTodayCount} nel giorno · {selectedLeagueKeys.size} salvati
             </p>
           </div>
           <button
@@ -260,7 +278,7 @@ export function LeagueSidebar({
             onClick={onSelectAllToday}
             className="hover:text-slate-900 dark:hover:text-slate-200 cursor-pointer"
           >
-            Tutti oggi
+            Tutti del giorno
           </button>
           <span aria-hidden="true">·</span>
           <button
@@ -278,7 +296,7 @@ export function LeagueSidebar({
         {pinnedLeagues.length > 0 && sidebarTab === 'all' && !leagueSearch && (
           <div>
             <h3 className="px-1.5 mb-1 text-[10px] font-semibold text-slate-400 dark:text-slate-500">
-              Principali Oggi
+              Principali del Giorno
             </h3>
             <ul className="space-y-0.5">
               {pinnedLeagues.map((lg) => {
@@ -334,7 +352,7 @@ export function LeagueSidebar({
             <div className="px-2 py-4 text-center space-y-1.5">
               <p className="text-[11px] text-slate-400 dark:text-slate-500">
                 {sidebarTab === 'checked'
-                  ? 'Nessun campionato spuntato oggi.'
+                  ? 'Nessun campionato spuntato in questa giornata.'
                   : 'Nessun risultato.'}
               </p>
               {sidebarTab === 'checked' && (

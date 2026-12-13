@@ -121,9 +121,13 @@ export function formatHeaderDateBadge(
       ? 'Oggi'
       : dayOffset === -1
         ? 'Ieri'
-        : dayOffset === 1
-          ? 'Domani'
-          : null;
+        : dayOffset === -2
+          ? '2gg fa'
+          : dayOffset === -3
+            ? '3gg fa'
+            : dayOffset === 1
+              ? 'Domani'
+              : null;
 
   const dt = new Date(Date.UTC(parsed.year, parsed.month - 1, parsed.day, 12, 0, 0));
   const sameYear = !todayParsed || parsed.year === todayParsed.year;

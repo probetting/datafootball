@@ -119,7 +119,10 @@ export interface MatchesResponse {
 
 export type PPGMode = 'overall' | 'split';
 
-export type ViewTab = 'matches' | 'favorites' | 'history';
+export type ViewTab = 'matches' | 'favorites' | 'archive' | 'history';
+
+export type OddsRangeFilter = 'all' | 'fav' | 'balanced' | 'underdog';
+export type StatusFilter = 'all' | 'scheduled' | 'live' | 'finished';
 
 export type SortField =
   | 'league'

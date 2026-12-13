@@ -5,12 +5,16 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Cloud,
   Loader2,
   Moon,
   RefreshCw,
   Sun,
   X,
 } from 'lucide-react';
+import type { User } from 'firebase/auth';
+import { isFirebaseUserVerified } from '../lib/firebase';
+import type { PreferencesSyncStatus } from '../services/preferencesService';
 import type { ViewTab } from '../types/match';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
@@ -31,11 +35,16 @@ interface TopBarProps {
   todayDateKey: string;
   onSelectDateKey: (dateKey: string) => void;
   favoritesCount: number;
+  archivesCount: number;
   isLoading: boolean;
   isRefreshing: boolean;
   onRefresh: () => void;
   isDark: boolean;
   onToggleTheme: () => void;
+  user: User | null;
+  prefsSyncStatus: PreferencesSyncStatus;
+  onOpenAccountModal: () => void;
+  archivedDateKeys?: Set<string>;
 }
 
 const WEEKDAY_LABELS = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
@@ -47,11 +56,16 @@ export function TopBar({
   todayDateKey,
   onSelectDateKey,
   favoritesCount,
+  archivesCount,
   isLoading,
   isRefreshing,
   onRefresh,
   isDark,
   onToggleTheme,
+  user,
+  prefsSyncStatus,
+  onOpenAccountModal,
+  archivedDateKeys,
 }: TopBarProps) {
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [viewYearMonth, setViewYearMonth] = useState<{ year: number; month: number }>(() => {
@@ -171,8 +185,15 @@ export function TopBar({
       id: 'favorites',
       label: favoritesCount > 0 ? `Preferiti (${favoritesCount})` : 'Preferiti',
     },
+    {
+      id: 'archive',
+      label: archivesCount > 0 ? `Archivio (${archivesCount})` : 'Archivio',
+    },
   ];
+  const isVerifiedUser = isFirebaseUserVerified(user);
 
+  const threeDaysAgoKey = shiftIsoDateKey(todayDateKey, -3);
+  const twoDaysAgoKey = shiftIsoDateKey(todayDateKey, -2);
   const yesterdayKey = shiftIsoDateKey(todayDateKey, -1);
   const tomorrowKey = shiftIsoDateKey(todayDateKey, 1);
 
@@ -345,17 +366,20 @@ export function TopBar({
                 </div>
 
                 {/* Quick Day Shortcuts */}
-                <div className="grid grid-cols-3 gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md">
+                <div className="grid grid-cols-5 gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md">
                   {[
-                    { key: yesterdayKey, label: 'Ieri' },
-                    { key: todayDateKey, label: 'Oggi' },
-                    { key: tomorrowKey, label: 'Domani' },
+                    { key: threeDaysAgoKey, label: '-3g', title: '3 giorni fa' },
+                    { key: twoDaysAgoKey, label: '-2g', title: '2 giorni fa' },
+                    { key: yesterdayKey, label: 'Ieri', title: 'Ieri' },
+                    { key: todayDateKey, label: 'Oggi', title: 'Oggi' },
+                    { key: tomorrowKey, label: 'Domani', title: 'Domani' },
                   ].map((shortcut) => {
                     const active = selectedDateKey === shortcut.key;
                     return (
                       <button
                         key={shortcut.label}
                         type="button"
+                        title={shortcut.title}
                         onClick={() => handlePickDate(shortcut.key)}
                         className={`py-1.5 md:py-1 text-xs rounded transition-colors cursor-pointer ${
                           active
@@ -423,22 +447,39 @@ export function TopBar({
                         'text-slate-400 dark:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800';
                     }
 
+                    const isArchivedDay = archivedDateKeys?.has(cell.dateKey) ?? false;
+
                     return (
                       <button
                         key={cell.dateKey}
                         type="button"
                         disabled={cell.isDisabled}
                         onClick={() => handlePickDate(cell.dateKey)}
-                        className={`h-8 rounded flex items-center justify-center transition-colors cursor-pointer ${cellStyle}`}
+                        title={
+                          isArchivedDay
+                            ? `${cell.dateKey} · Salvata in Archivio Cloud`
+                            : cell.dateKey
+                        }
+                        className={`relative h-8 rounded flex items-center justify-center transition-colors cursor-pointer ${cellStyle}`}
                       >
-                        {cell.dayNumber}
+                        <span>{cell.dayNumber}</span>
+                        {isArchivedDay && (
+                          <span
+                            aria-hidden="true"
+                            className={`absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full ${
+                              cell.isSelected
+                                ? 'bg-white'
+                                : 'bg-emerald-500 dark:bg-emerald-400'
+                            }`}
+                          />
+                        )}
                       </button>
                     );
                   })}
                 </div>
 
-                <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
-                  <span>Fuso orario: Italia (Europe/Rome)</span>
+                <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[10px] text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2">
+                  <span>Feed completo ±7 gg · ±60 gg</span>
                   <span className="font-mono tabular-nums">{selectedDateKey}</span>
                 </div>
               </div>
@@ -446,8 +487,49 @@ export function TopBar({
           )}
         </div>
 
-        {/* Zone 3: Install App + Theme Switch + Primary Refresh Action */}
+        {/* Zone 3: Cloud Sync + Install App + Theme Switch + Primary Refresh Action */}
         <div className="order-2 md:order-3 flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenAccountModal}
+            aria-label={
+              user
+                ? 'Account Cloud e sincronizzazione preferenze'
+                : 'Accedi per salvare preferenze e giornate su Cloud'
+            }
+            title={
+              user
+                ? isVerifiedUser
+                  ? `Cloud attivo (${user.email ?? 'Account'})`
+                  : 'Verifica email richiesta per il Cloud'
+                : 'Accedi per salvare preferenze, leghe e giornate su Cloud'
+            }
+            className={`inline-flex items-center justify-center gap-1.5 w-8 xl:w-auto xl:px-2.5 h-8 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 ${
+              user && isVerifiedUser
+                ? 'bg-emerald-50/80 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/50'
+                : user
+                  ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 hover:bg-amber-100'
+                  : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            {prefsSyncStatus === 'syncing' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600 dark:text-blue-400 shrink-0" aria-hidden="true" />
+            ) : (
+              <Cloud
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  user && isVerifiedUser
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : user
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-slate-500 dark:text-slate-400'
+                }`}
+                aria-hidden="true"
+              />
+            )}
+            <span className="hidden xl:inline">
+              {user ? (isVerifiedUser ? 'Sync' : 'Verifica') : 'Accedi'}
+            </span>
+          </button>
           <PWAInstallButton />
           <button
             type="button"

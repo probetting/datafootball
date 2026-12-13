@@ -276,6 +276,12 @@ service cloud.firestore {
         hasValidMatchMarkets(data);
     }
 
+    // Master Gate helper: ensures parent DailyArchive exists and belongs to the caller
+    function hasParentArchive(userId, dateKey) {
+      return exists(/databases/$(database)/documents/users/$(userId)/archives/$(dateKey)) &&
+        get(/databases/$(database)/documents/users/$(userId)/archives/$(dateKey)).data.ownerId == request.auth.uid;
+    }
+
     // Collection 1: DailyArchive
     match /users/{userId}/archives/{dateKey} {
       allow get: if isVerifiedOwner(userId) &&
@@ -327,6 +333,7 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidDateKey(dateKey) &&
           isValidId(matchId) &&
+          hasParentArchive(userId, dateKey) &&
           (resource == null || existing().ownerId == request.auth.uid);
 
         allow list: if isVerifiedOwner(userId) &&
@@ -336,6 +343,7 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidDateKey(dateKey) &&
           isValidId(matchId) &&
+          hasParentArchive(userId, dateKey) &&
           isValidArchivedMatch(incoming(), userId, dateKey, matchId) &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
@@ -344,57 +352,60 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidDateKey(dateKey) &&
           isValidId(matchId) &&
+          hasParentArchive(userId, dateKey) &&
           isValidArchivedMatch(incoming(), userId, dateKey, matchId) &&
-          // Terminal State Locking: block updates once match status is 'finished'
-          existing().status != 'finished' &&
           incoming().ownerId == existing().ownerId &&
           incoming().dateKey == existing().dateKey &&
           incoming().matchId == existing().matchId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           (
-            // Action 1: Consolidate final score, PPG, odds and Asian closing lines
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'homeRank',
-              'awayRank',
-              'status',
-              'homeScore',
-              'awayScore',
-              'finalResult',
-              'homeOverallPPG',
-              'awayOverallPPG',
-              'homeSplitPPG',
-              'awaySplitPPG',
-              'homeForm',
-              'awayForm',
-              'odd1',
-              'oddX',
-              'odd2',
-              'over25',
-              'under25',
-              'bttsYes',
-              'bttsNo',
-              'hasAsian',
-              'ahBookmaker',
-              'ahOpenLine',
-              'ahOpenHome',
-              'ahOpenAway',
-              'ahCloseLine',
-              'ahCloseHome',
-              'ahCloseAway',
-              'ahLineDelta',
-              'ahLineShifted',
-              'userNote',
-              'updatedAt'
-            ]) ||
-            // Action 2: Edit match note while still non-terminal
-            incoming().diff(existing()).affectedKeys().hasOnly(['userNote', 'updatedAt'])
+            // Action 1: Edit personal match note (allowed before and after match completion without altering locked results/odds)
+            incoming().diff(existing()).affectedKeys().hasOnly(['userNote', 'updatedAt']) ||
+            // Action 2: Consolidate final score, PPG, and pre-match odds ONLY while match is not yet terminal
+            (
+              existing().status != 'finished' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'homeRank',
+                'awayRank',
+                'status',
+                'homeScore',
+                'awayScore',
+                'finalResult',
+                'homeOverallPPG',
+                'awayOverallPPG',
+                'homeSplitPPG',
+                'awaySplitPPG',
+                'homeForm',
+                'awayForm',
+                'odd1',
+                'oddX',
+                'odd2',
+                'over25',
+                'under25',
+                'bttsYes',
+                'bttsNo',
+                'hasAsian',
+                'ahBookmaker',
+                'ahOpenLine',
+                'ahOpenHome',
+                'ahOpenAway',
+                'ahCloseLine',
+                'ahCloseHome',
+                'ahCloseAway',
+                'ahLineDelta',
+                'ahLineShifted',
+                'userNote',
+                'updatedAt'
+              ])
+            )
           );
 
         allow delete: if isVerifiedOwner(userId) &&
           isValidId(userId) &&
           isValidDateKey(dateKey) &&
           isValidId(matchId) &&
+          hasParentArchive(userId, dateKey) &&
           existing().ownerId == request.auth.uid;
       }
     }
@@ -422,6 +433,12 @@ service cloud.firestore {
           'hideResults',
           'groupByLeague',
           'favoriteMatchIds',
+          'minDiff',
+          'oddsFilter',
+          'onlyAhShift',
+          'onlyValueMatches',
+          'sortField',
+          'sortDirection',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -455,6 +472,34 @@ service cloud.firestore {
             data.favoriteMatchIds[0].size() <= 128
           )
         ) &&
+        (!('minDiff' in data) || isBoundedNum(data.minDiff, 0, 3)) &&
+        (!('oddsFilter' in data) || (
+          isBoundedString(data.oddsFilter, 3, 16) &&
+          data.oddsFilter in ['all', 'fav', 'balanced', 'underdog']
+        )) &&
+        (!('onlyAhShift' in data) || data.onlyAhShift is bool) &&
+        (!('onlyValueMatches' in data) || data.onlyValueMatches is bool) &&
+        (!('sortField' in data) || (
+          isBoundedString(data.sortField, 4, 24) &&
+          data.sortField in [
+            'league',
+            'kickoff',
+            'homeOverallPPG',
+            'awayOverallPPG',
+            'overallDiff',
+            'homeSplitPPG',
+            'awaySplitPPG',
+            'splitDiff',
+            'odd1',
+            'oddX',
+            'odd2',
+            'ahShift'
+          ]
+        )) &&
+        (!('sortDirection' in data) || (
+          isBoundedString(data.sortDirection, 3, 4) &&
+          data.sortDirection in ['asc', 'desc']
+        )) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -488,6 +533,12 @@ service cloud.firestore {
           'hideResults',
           'groupByLeague',
           'favoriteMatchIds',
+          'minDiff',
+          'oddsFilter',
+          'onlyAhShift',
+          'onlyValueMatches',
+          'sortField',
+          'sortDirection',
           'updatedAt'
         ]);
 

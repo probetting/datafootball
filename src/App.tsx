@@ -1,23 +1,47 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { TopBar } from './components/TopBar';
 import { LeagueSidebar } from './components/LeagueSidebar';
-import {
-  MatchToolbar,
-  type OddsRangeFilter,
-  type StatusFilter,
-} from './components/MatchToolbar';
+import { MatchToolbar } from './components/MatchToolbar';
 import { MatchesTable } from './components/MatchesTable';
 import { MatchDetailDrawer } from './components/MatchDetailDrawer';
 import { CsvViewerPage } from './components/CsvViewerPage';
+import { ArchiveView } from './components/ArchiveView';
+import { CloudAccountModal } from './components/CloudAccountModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import {
+  isFirebaseUserVerified,
+  signInWithGoogle,
+  signOutGoogle,
+  subscribeToAuth,
+} from './lib/firebase';
+import {
+  deleteArchivedDay,
+  saveDailyArchiveToCloud,
+  subscribeUserArchives,
+  syncArchivedDayResults,
+  updateArchiveNotes,
+  updateArchivedMatchNote,
+} from './services/archiveService';
+import {
+  computePreferencesHash,
+  saveUserPreferences,
+  subscribeUserPreferences,
+  type PreferencesSyncStatus,
+  type SyncedUserPreferences,
+} from './services/preferencesService';
 import type {
+  ArchivedMatchRecord,
   AsianHandicapOdds,
+  DailyArchiveRecord,
   MatchItem,
   MatchOdds,
   MatchesResponse,
+  OddsRangeFilter,
   PPGMode,
   SortDirection,
   SortField,
+  StatusFilter,
   TeamFormSummary,
   ViewTab,
 } from './types/match';
@@ -49,7 +73,77 @@ const ONLY_CHECKED_LEAGUES_STORAGE_KEY = 'quotappg_only_checked_leagues_v1';
 const GROUP_BY_LEAGUE_STORAGE_KEY = 'quotappg_group_by_league_v1';
 const THEME_STORAGE_KEY = 'quotappg_theme_v1';
 const HIDE_RESULTS_STORAGE_KEY = 'quotappg_hide_results_v1';
+const FILTERS_SORT_STORAGE_KEY = 'quotappg_filters_sort_v1';
 const DAILY_PREMATCH_SNAPSHOT_KEY = 'quotappg_daily_prematch_snapshot_v1';
+const PREFS_DIRTY_STORAGE_KEY = 'quotappg_prefs_dirty_v1';
+const LAST_SYNCED_UID_STORAGE_KEY = 'quotappg_last_synced_uid_v1';
+const MAX_SAVED_LEAGUE_KEYS = 500;
+
+function readPrefsDirtyFlag(): boolean {
+  try {
+    return localStorage.getItem(PREFS_DIRTY_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writePrefsDirtyFlag(dirty: boolean): void {
+  try {
+    if (dirty) {
+      localStorage.setItem(PREFS_DIRTY_STORAGE_KEY, '1');
+    } else {
+      localStorage.removeItem(PREFS_DIRTY_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readLastSyncedUid(): string | null {
+  try {
+    return localStorage.getItem(LAST_SYNCED_UID_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeLastSyncedUid(uid: string | null): void {
+  try {
+    if (uid) {
+      localStorage.setItem(LAST_SYNCED_UID_STORAGE_KEY, uid);
+    } else {
+      localStorage.removeItem(LAST_SYNCED_UID_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function trimLeagueKeysToCap(keys: Set<string>): Set<string> {
+  if (keys.size <= MAX_SAVED_LEAGUE_KEYS) return keys;
+  const arr = Array.from(keys);
+  return new Set(arr.slice(-MAX_SAVED_LEAGUE_KEYS));
+}
+
+interface SavedFilterSortPrefs {
+  minDiff?: number;
+  oddsFilter?: OddsRangeFilter;
+  onlyAhShift?: boolean;
+  onlyValueMatches?: boolean;
+  sortField?: SortField;
+  sortDirection?: SortDirection;
+}
+
+function readSavedFilterSortPrefs(): SavedFilterSortPrefs {
+  try {
+    const raw = localStorage.getItem(FILTERS_SORT_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as SavedFilterSortPrefs;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 interface DailyPreMatchSnapshotItem {
   hasPpgSnapshot?: boolean;
@@ -184,6 +278,7 @@ export default function App() {
   }, [isDark]);
 
   const handleToggleTheme = useCallback(() => {
+    writePrefsDirtyFlag(true);
     setIsDark((prev) => !prev);
   }, []);
 
@@ -196,6 +291,7 @@ export default function App() {
   });
 
   const handleToggleHideResults = useCallback(() => {
+    writePrefsDirtyFlag(true);
     setHideResults((prev) => {
       const next = !prev;
       try {
@@ -254,7 +350,8 @@ export default function App() {
     }
   });
 
-  // Search & Analytical Filter states
+  // Search & Analytical Filter states (persisted locally + synced in Firestore)
+  const initialFilterSort = useMemo(() => readSavedFilterSortPrefs(), []);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [ppgMode, setPPGMode] = useState<PPGMode>(() => {
     try {
@@ -264,10 +361,18 @@ export default function App() {
       return 'overall';
     }
   });
-  const [onlyAhShift, setOnlyAhShift] = useState<boolean>(false);
-  const [onlyValueMatches, setOnlyValueMatches] = useState<boolean>(false);
-  const [minDiff, setMinDiff] = useState<number>(0);
-  const [oddsFilter, setOddsFilter] = useState<OddsRangeFilter>('all');
+  const [onlyAhShift, setOnlyAhShift] = useState<boolean>(
+    Boolean(initialFilterSort.onlyAhShift)
+  );
+  const [onlyValueMatches, setOnlyValueMatches] = useState<boolean>(
+    Boolean(initialFilterSort.onlyValueMatches)
+  );
+  const [minDiff, setMinDiff] = useState<number>(
+    typeof initialFilterSort.minDiff === 'number' ? initialFilterSort.minDiff : 0
+  );
+  const [oddsFilter, setOddsFilter] = useState<OddsRangeFilter>(
+    initialFilterSort.oddsFilter ?? 'all'
+  );
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [groupByLeague, setGroupByLeague] = useState<boolean>(() => {
     try {
@@ -279,8 +384,12 @@ export default function App() {
   });
 
   // Sorting & Pagination
-  const [sortField, setSortField] = useState<SortField>('league');
-  const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
+  const [sortField, setSortField] = useState<SortField>(
+    initialFilterSort.sortField ?? 'league'
+  );
+  const [sortDirection, setSortDirection] = useState<SortDirection>(
+    initialFilterSort.sortDirection === 'desc' ? 'desc' : 'asc'
+  );
   const [visibleLimit, setVisibleLimit] = useState<number>(100);
 
   // Sidebar & Drawer
@@ -288,7 +397,19 @@ export default function App() {
   const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
   const [csvFiles, setCsvFiles] = useState<CsvParsedFile[]>([]);
 
-  // Favorites persisted in localStorage
+  // Firebase Auth, Cloud Archive & Preferences Sync states
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [accountModalOpen, setAccountModalOpen] = useState<boolean>(false);
+  const [archives, setArchives] = useState<DailyArchiveRecord[]>([]);
+  const [selectedArchiveDateKey, setSelectedArchiveDateKey] = useState<string | null>(null);
+  const [isArchivingCurrentDay, setIsArchivingCurrentDay] = useState<boolean>(false);
+  const [archiveProgressText, setArchiveProgressText] = useState<string | null>(null);
+  const [archiveBannerMessage, setArchiveBannerMessage] = useState<string | null>(null);
+  const [isSyncingResults, setIsSyncingResults] = useState<boolean>(false);
+  const [prefsSyncStatus, setPrefsSyncStatus] = useState<PreferencesSyncStatus>('idle');
+
+  // Favorites persisted in localStorage + Firestore
   const [favorites, setFavorites] = useState<Set<string>>(() => {
     try {
       const raw = localStorage.getItem(FAVORITES_STORAGE_KEY);
@@ -311,6 +432,14 @@ export default function App() {
   const preMatchSnapshotRef = useRef<DailyPreMatchSnapshotStore>(
     readDailyPreMatchSnapshot(getTodayDateKeyRome())
   );
+
+  // Refs for Cloud preferences sync race-safety
+  const prefsCloudLoadedForUidRef = useRef<string | null>(null);
+  const prefsExistsInCloudRef = useRef<boolean>(false);
+  const lastSyncedPrefsHashRef = useRef<string>('');
+  const isApplyingCloudPrefsRef = useRef<boolean>(false);
+  const hasExplicitLeagueEditRef = useRef<boolean>(false);
+  const activeVerifiedUidRef = useRef<string | null>(null);
 
   const captureAndApplyPreMatchFreeze = useCallback(
     (
@@ -434,11 +563,287 @@ export default function App() {
     }
   }, [groupByLeague]);
 
-  const persistLeagueKeys = useCallback((next: Set<string>) => {
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        FILTERS_SORT_STORAGE_KEY,
+        JSON.stringify({
+          minDiff,
+          oddsFilter,
+          onlyAhShift,
+          onlyValueMatches,
+          sortField,
+          sortDirection,
+        })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [
+    minDiff,
+    oddsFilter,
+    onlyAhShift,
+    onlyValueMatches,
+    sortField,
+    sortDirection,
+  ]);
+
+  const currentPrefs = useMemo<SyncedUserPreferences>(
+    () => ({
+      selectedLeagueKeys: Array.from(selectedLeagueKeys),
+      onlyCheckedLeagues,
+      ppgMode,
+      theme: isDark ? 'dark' : 'light',
+      hideResults,
+      groupByLeague,
+      favoriteMatchIds: Array.from(favorites),
+      minDiff,
+      oddsFilter,
+      onlyAhShift,
+      onlyValueMatches,
+      sortField,
+      sortDirection,
+    }),
+    [
+      selectedLeagueKeys,
+      onlyCheckedLeagues,
+      ppgMode,
+      isDark,
+      hideResults,
+      groupByLeague,
+      favorites,
+      minDiff,
+      oddsFilter,
+      onlyAhShift,
+      onlyValueMatches,
+      sortField,
+      sortDirection,
+    ]
+  );
+
+  const currentPrefsRef = useRef<SyncedUserPreferences>(currentPrefs);
+  currentPrefsRef.current = currentPrefs;
+
+  // Firebase Authentication listener
+  useEffect(() => {
+    const unsub = subscribeToAuth((nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+    });
+    return () => unsub();
+  }, []);
+
+  const isVerifiedUser = isFirebaseUserVerified(user);
+  activeVerifiedUidRef.current = user && isVerifiedUser ? user.uid : null;
+
+  const flushPrefsPayload = useCallback(
+    (uid: string, payload: SyncedUserPreferences, existsInCloud: boolean) => {
+      const targetHash = computePreferencesHash(payload);
+      setPrefsSyncStatus('syncing');
+      return saveUserPreferences(uid, payload, existsInCloud)
+        .then(() => {
+          prefsExistsInCloudRef.current = true;
+          lastSyncedPrefsHashRef.current = targetHash;
+          writeLastSyncedUid(uid);
+          if (computePreferencesHash(currentPrefsRef.current) === targetHash) {
+            writePrefsDirtyFlag(false);
+          }
+          setPrefsSyncStatus('synced');
+        })
+        .catch(() => {
+          setPrefsSyncStatus('error');
+        });
+    },
+    []
+  );
+
+  // Subscribe to Cloud Archives & UserPreferences once authenticated & verified
+  useEffect(() => {
+    prefsCloudLoadedForUidRef.current = null;
+    prefsExistsInCloudRef.current = false;
+    lastSyncedPrefsHashRef.current = '';
+
+    if (!user || !isVerifiedUser) {
+      setArchives([]);
+      setPrefsSyncStatus('idle');
+      return;
+    }
+
+    const uid = user.uid;
+    setPrefsSyncStatus('syncing');
+
+    const unsubArchives = subscribeUserArchives(uid, (list) => {
+      setArchives(list);
+    });
+
+    const unsubPrefs = subscribeUserPreferences(
+      uid,
+      (cloudPrefs) => {
+        if (!cloudPrefs) {
+          prefsExistsInCloudRef.current = false;
+          prefsCloudLoadedForUidRef.current = uid;
+          const initialPayload = currentPrefsRef.current;
+          void flushPrefsPayload(uid, initialPayload, false);
+          return;
+        }
+
+        prefsExistsInCloudRef.current = true;
+        const incomingHash = computePreferencesHash(cloudPrefs);
+        const isFirstHydrationForSession = prefsCloudLoadedForUidRef.current !== uid;
+        const dirtyLocally = readPrefsDirtyFlag();
+        const lastSyncedUid = readLastSyncedUid();
+        const preserveLocalDirtyEdits =
+          isFirstHydrationForSession &&
+          dirtyLocally &&
+          (lastSyncedUid === uid || !lastSyncedUid);
+
+        if (preserveLocalDirtyEdits) {
+          prefsCloudLoadedForUidRef.current = uid;
+          const localPayload = currentPrefsRef.current;
+          const localHash = computePreferencesHash(localPayload);
+          if (localHash !== incomingHash) {
+            void flushPrefsPayload(uid, localPayload, true);
+          } else {
+            lastSyncedPrefsHashRef.current = incomingHash;
+            writeLastSyncedUid(uid);
+            writePrefsDirtyFlag(false);
+            setPrefsSyncStatus('synced');
+          }
+          return;
+        }
+
+        if (incomingHash !== lastSyncedPrefsHashRef.current) {
+          isApplyingCloudPrefsRef.current = true;
+          lastSyncedPrefsHashRef.current = incomingHash;
+
+          const leagueSet = new Set(cloudPrefs.selectedLeagueKeys);
+          const favSet = new Set(cloudPrefs.favoriteMatchIds);
+
+          setSelectedLeagueKeys(leagueSet);
+          setOnlyCheckedLeagues(cloudPrefs.onlyCheckedLeagues);
+          setPPGMode(cloudPrefs.ppgMode);
+          setIsDark(cloudPrefs.theme === 'dark');
+          setHideResults(cloudPrefs.hideResults);
+          setGroupByLeague(cloudPrefs.groupByLeague);
+          setFavorites(favSet);
+          setMinDiff(cloudPrefs.minDiff);
+          setOddsFilter(cloudPrefs.oddsFilter);
+          setOnlyAhShift(cloudPrefs.onlyAhShift);
+          setOnlyValueMatches(cloudPrefs.onlyValueMatches);
+          setSortField(cloudPrefs.sortField);
+          setSortDirection(cloudPrefs.sortDirection);
+
+          try {
+            localStorage.setItem(
+              SELECTED_LEAGUES_STORAGE_KEY,
+              JSON.stringify(cloudPrefs.selectedLeagueKeys)
+            );
+            localStorage.setItem(
+              ONLY_CHECKED_LEAGUES_STORAGE_KEY,
+              cloudPrefs.onlyCheckedLeagues ? '1' : '0'
+            );
+            localStorage.setItem(PPG_MODE_STORAGE_KEY, cloudPrefs.ppgMode);
+            localStorage.setItem(THEME_STORAGE_KEY, cloudPrefs.theme);
+            localStorage.setItem(
+              HIDE_RESULTS_STORAGE_KEY,
+              cloudPrefs.hideResults ? '1' : '0'
+            );
+            localStorage.setItem(
+              GROUP_BY_LEAGUE_STORAGE_KEY,
+              cloudPrefs.groupByLeague ? '1' : '0'
+            );
+            localStorage.setItem(
+              FAVORITES_STORAGE_KEY,
+              JSON.stringify(cloudPrefs.favoriteMatchIds)
+            );
+            localStorage.setItem(
+              FILTERS_SORT_STORAGE_KEY,
+              JSON.stringify({
+                minDiff: cloudPrefs.minDiff,
+                oddsFilter: cloudPrefs.oddsFilter,
+                onlyAhShift: cloudPrefs.onlyAhShift,
+                onlyValueMatches: cloudPrefs.onlyValueMatches,
+                sortField: cloudPrefs.sortField,
+                sortDirection: cloudPrefs.sortDirection,
+              })
+            );
+          } catch {
+            // Ignore storage errors
+          }
+
+          window.setTimeout(() => {
+            isApplyingCloudPrefsRef.current = false;
+          }, 0);
+        }
+
+        writeLastSyncedUid(uid);
+        writePrefsDirtyFlag(false);
+        prefsCloudLoadedForUidRef.current = uid;
+        setPrefsSyncStatus('synced');
+      },
+      () => {
+        setPrefsSyncStatus('error');
+      }
+    );
+
+    return () => {
+      unsubArchives();
+      unsubPrefs();
+    };
+  }, [user, isVerifiedUser, flushPrefsPayload]);
+
+  // Quick debounced upload + immediate flush on page hide/unload so fast reloads never drop picks
+  useEffect(() => {
+    if (!user || !isVerifiedUser) return;
+    if (prefsCloudLoadedForUidRef.current !== user.uid) return;
+    if (isApplyingCloudPrefsRef.current) return;
+
+    const nextHash = computePreferencesHash(currentPrefs);
+    if (nextHash === lastSyncedPrefsHashRef.current) return;
+
+    setPrefsSyncStatus('syncing');
+    const uid = user.uid;
+    const timer = window.setTimeout(() => {
+      void flushPrefsPayload(uid, currentPrefs, prefsExistsInCloudRef.current);
+    }, 450);
+
+    return () => window.clearTimeout(timer);
+  }, [user, isVerifiedUser, currentPrefs, flushPrefsPayload]);
+
+  useEffect(() => {
+    const flushNowIfNeeded = () => {
+      const uid = activeVerifiedUidRef.current;
+      if (!uid || prefsCloudLoadedForUidRef.current !== uid) return;
+      if (isApplyingCloudPrefsRef.current) return;
+      const latest = currentPrefsRef.current;
+      const nextHash = computePreferencesHash(latest);
+      if (nextHash === lastSyncedPrefsHashRef.current && !readPrefsDirtyFlag()) return;
+      void flushPrefsPayload(uid, latest, prefsExistsInCloudRef.current);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        flushNowIfNeeded();
+      }
+    };
+    window.addEventListener('pagehide', flushNowIfNeeded);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flushNowIfNeeded);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [flushPrefsPayload]);
+
+  const persistLeagueKeys = useCallback((next: Set<string>, markDirty = true) => {
+    const capped = trimLeagueKeysToCap(next);
+    if (markDirty) {
+      hasExplicitLeagueEditRef.current = true;
+      writePrefsDirtyFlag(true);
+    }
     try {
       localStorage.setItem(
         SELECTED_LEAGUES_STORAGE_KEY,
-        JSON.stringify(Array.from(next))
+        JSON.stringify(Array.from(capped))
       );
     } catch {
       // Ignore storage errors
@@ -447,12 +852,18 @@ export default function App() {
 
   const handleToggleLeagueKey = useCallback(
     (leagueKey: string) => {
+      writePrefsDirtyFlag(true);
       setSelectedLeagueKeys((prev) => {
         const next = new Set(prev);
-        if (next.has(leagueKey)) next.delete(leagueKey);
-        else next.add(leagueKey);
-        persistLeagueKeys(next);
-        return next;
+        if (next.has(leagueKey)) {
+          next.delete(leagueKey);
+        } else {
+          next.delete(leagueKey);
+          next.add(leagueKey);
+        }
+        const capped = trimLeagueKeysToCap(next);
+        persistLeagueKeys(capped, true);
+        return capped;
       });
       setOnlyCheckedLeagues(true);
     },
@@ -461,14 +872,20 @@ export default function App() {
 
   const handleToggleMultipleLeagueKeys = useCallback(
     (keys: string[], checked: boolean) => {
+      writePrefsDirtyFlag(true);
       setSelectedLeagueKeys((prev) => {
         const next = new Set(prev);
         for (const k of keys) {
-          if (checked) next.add(k);
-          else next.delete(k);
+          if (checked) {
+            next.delete(k);
+            next.add(k);
+          } else {
+            next.delete(k);
+          }
         }
-        persistLeagueKeys(next);
-        return next;
+        const capped = trimLeagueKeysToCap(next);
+        persistLeagueKeys(capped, true);
+        return capped;
       });
       setOnlyCheckedLeagues(true);
     },
@@ -476,37 +893,74 @@ export default function App() {
   );
 
   const handleApplyPresetTop = useCallback(() => {
+    writePrefsDirtyFlag(true);
     const next = new Set(DEFAULT_SELECTED_LEAGUE_KEYS);
     for (const m of matches) {
       if (m.isPinnedLeague || m.leaguePriority === 1) {
         next.add(m.leagueKey);
       }
     }
-    setSelectedLeagueKeys(next);
-    persistLeagueKeys(next);
+    const capped = trimLeagueKeysToCap(next);
+    setSelectedLeagueKeys(capped);
+    persistLeagueKeys(capped, true);
     setOnlyCheckedLeagues(true);
   }, [matches, persistLeagueKeys]);
 
   const handleSelectAllToday = useCallback(() => {
+    writePrefsDirtyFlag(true);
     setSelectedLeagueKeys((prev) => {
       const next = new Set(prev);
       for (const m of matches) {
+        next.delete(m.leagueKey);
         next.add(m.leagueKey);
       }
-      persistLeagueKeys(next);
-      return next;
+      const capped = trimLeagueKeysToCap(next);
+      persistLeagueKeys(capped, true);
+      return capped;
     });
     setOnlyCheckedLeagues(true);
   }, [matches, persistLeagueKeys]);
 
   const handleClearAllLeagues = useCallback(() => {
+    writePrefsDirtyFlag(true);
     const empty = new Set<string>();
     setSelectedLeagueKeys(empty);
-    persistLeagueKeys(empty);
+    persistLeagueKeys(empty, true);
     setOnlyCheckedLeagues(true);
   }, [persistLeagueKeys]);
 
+  const handleOnlyCheckedLeaguesChange = useCallback((val: boolean) => {
+    writePrefsDirtyFlag(true);
+    setOnlyCheckedLeagues(val);
+  }, []);
+
+  const handleGroupByLeagueChange = useCallback((val: boolean) => {
+    writePrefsDirtyFlag(true);
+    setGroupByLeague(val);
+  }, []);
+
+  const handleMinDiffChange = useCallback((val: number) => {
+    writePrefsDirtyFlag(true);
+    setMinDiff(val);
+  }, []);
+
+  const handleOddsFilterChange = useCallback((val: OddsRangeFilter) => {
+    writePrefsDirtyFlag(true);
+    setOddsFilter(val);
+  }, []);
+
+  const handleOnlyAhShiftChange = useCallback((val: boolean) => {
+    writePrefsDirtyFlag(true);
+    setOnlyAhShift(val);
+  }, []);
+
+  const handleOnlyValueMatchesChange = useCallback((val: boolean) => {
+    writePrefsDirtyFlag(true);
+    setOnlyValueMatches(val);
+  }, []);
+
   const handlePPGModeChange = (mode: PPGMode) => {
+    writePrefsDirtyFlag(true);
     setPPGMode(mode);
     try {
       localStorage.setItem(PPG_MODE_STORAGE_KEY, mode);
@@ -516,6 +970,7 @@ export default function App() {
   };
 
   const handleToggleFavorite = useCallback((matchId: string) => {
+    writePrefsDirtyFlag(true);
     setFavorites((prev) => {
       const next = new Set(prev);
       if (next.has(matchId)) next.delete(matchId);
@@ -558,7 +1013,11 @@ export default function App() {
         hydrationRetriesRef.current.clear();
         drawerH2hFetchedRef.current.clear();
 
-        if (localStorage.getItem(SELECTED_LEAGUES_STORAGE_KEY) === null) {
+        if (
+          localStorage.getItem(SELECTED_LEAGUES_STORAGE_KEY) === null &&
+          !prefsCloudLoadedForUidRef.current &&
+          !hasExplicitLeagueEditRef.current
+        ) {
           setSelectedLeagueKeys((prev) => {
             const next = new Set(prev);
             for (const m of data.matches) {
@@ -566,7 +1025,9 @@ export default function App() {
                 next.add(m.leagueKey);
               }
             }
-            return next;
+            const capped = trimLeagueKeysToCap(next);
+            persistLeagueKeys(capped, false);
+            return capped;
           });
         }
 
@@ -595,7 +1056,7 @@ export default function App() {
         }
       }
     },
-    []
+    [persistLeagueKeys, captureAndApplyPreMatchFreeze]
   );
 
   useEffect(() => {
@@ -619,6 +1080,7 @@ export default function App() {
   };
 
   const handleSort = (field: SortField) => {
+    writePrefsDirtyFlag(true);
     if (sortField === field) {
       setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
@@ -636,6 +1098,7 @@ export default function App() {
   };
 
   const handleResetFilters = () => {
+    writePrefsDirtyFlag(true);
     setSearchQuery('');
     setOnlyAhShift(false);
     setOnlyValueMatches(false);
@@ -988,6 +1451,126 @@ export default function App() {
     setCsvFiles([]);
   }, []);
 
+  const handleSignIn = useCallback(async () => {
+    await signInWithGoogle();
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    await signOutGoogle();
+  }, []);
+
+  const handleArchiveCurrentDay = useCallback(async () => {
+    if (!user || !isVerifiedUser) {
+      setAccountModalOpen(true);
+      return;
+    }
+    if (isArchivingCurrentDay) return;
+
+    const targetMatches =
+      matchesInLeagueScope.length > 0 ? matchesInLeagueScope : matches;
+    if (targetMatches.length === 0) return;
+
+    setIsArchivingCurrentDay(true);
+    setArchiveProgressText('Preparazione salvataggio...');
+    setArchiveBannerMessage(null);
+    try {
+      const res = await saveDailyArchiveToCloud({
+        userUid: user.uid,
+        dateKey,
+        dateLabel,
+        dayOffset,
+        matchesToSave: targetMatches,
+        onProgress: setArchiveProgressText,
+      });
+      setSelectedArchiveDateKey(dateKey);
+      setArchiveBannerMessage(
+        `Giornata ${dateKey} salvata in Archivio Cloud (${res.savedCount} partite aggiornate${
+          res.lockedFinishedSkipped > 0
+            ? `, ${res.lockedFinishedSkipped} finali già bloccate`
+            : ''
+        }).`
+      );
+      window.setTimeout(() => setArchiveBannerMessage(null), 5000);
+    } catch (err) {
+      console.error('Errore salvataggio archivio Cloud:', err);
+      setErrorMessage(
+        'Impossibile salvare la giornata nel database Cloud. Verifica la connessione e riprova.'
+      );
+    } finally {
+      setIsArchivingCurrentDay(false);
+      setArchiveProgressText(null);
+    }
+  }, [
+    user,
+    isVerifiedUser,
+    isArchivingCurrentDay,
+    matchesInLeagueScope,
+    matches,
+    dateKey,
+    dateLabel,
+    dayOffset,
+  ]);
+
+  const handleSyncDayResults = useCallback(
+    async (archive: DailyArchiveRecord, existingMatches: ArchivedMatchRecord[]) => {
+      if (!user || !isVerifiedUser || isSyncingResults) return;
+      setIsSyncingResults(true);
+      setArchiveProgressText('Sincronizzazione risultati finali...');
+      try {
+        await syncArchivedDayResults({
+          userUid: user.uid,
+          archive,
+          existingMatches,
+          onProgress: setArchiveProgressText,
+        });
+      } catch (err) {
+        console.error('Errore sync archivio Cloud:', err);
+        setErrorMessage(
+          'Impossibile aggiornare i risultati finali in archivio in questo momento.'
+        );
+      } finally {
+        setIsSyncingResults(false);
+        setArchiveProgressText(null);
+      }
+    },
+    [user, isVerifiedUser, isSyncingResults]
+  );
+
+  const handleSaveNotes = useCallback(
+    async (targetDateKey: string, notes: string) => {
+      if (!user || !isVerifiedUser) return;
+      await updateArchiveNotes(user.uid, targetDateKey, notes);
+    },
+    [user, isVerifiedUser]
+  );
+
+  const handleSaveMatchNote = useCallback(
+    async (targetDateKey: string, matchId: string, userNote: string) => {
+      if (!user || !isVerifiedUser) return;
+      await updateArchivedMatchNote(user.uid, targetDateKey, matchId, userNote);
+    },
+    [user, isVerifiedUser]
+  );
+
+  const handleDeleteArchive = useCallback(
+    async (targetDateKey: string) => {
+      if (!user || !isVerifiedUser) return;
+      await deleteArchivedDay(user.uid, targetDateKey);
+      setSelectedArchiveDateKey((prev) => (prev === targetDateKey ? null : prev));
+    },
+    [user, isVerifiedUser]
+  );
+
+  const archivedDateKeys = useMemo(
+    () => new Set(archives.map((a) => a.dateKey)),
+    [archives]
+  );
+
+  const isCurrentDayArchived = useMemo(
+    () => archivedDateKeys.has(dateKey),
+    [archivedDateKeys, dateKey]
+  );
+
   const selectedMatch = useMemo(
     () => matches.find((m) => m.id === selectedMatchId) ?? null,
     [matches, selectedMatchId]
@@ -1025,11 +1608,16 @@ export default function App() {
         todayDateKey={todayDateKey}
         onSelectDateKey={handleSelectDateKey}
         favoritesCount={statsSummary.favInDayCount}
+        archivesCount={archives.length}
         isLoading={isLoading}
         isRefreshing={isRefreshing}
         onRefresh={() => void loadMatches(selectedDateKey, true)}
         isDark={isDark}
         onToggleTheme={handleToggleTheme}
+        user={user}
+        prefsSyncStatus={prefsSyncStatus}
+        onOpenAccountModal={() => setAccountModalOpen(true)}
+        archivedDateKeys={archivedDateKeys}
       />
 
       <div className="flex-1 flex max-w-[1640px] w-full mx-auto">
@@ -1046,6 +1634,31 @@ export default function App() {
             hideResults={hideResults}
             onToggleHideResults={handleToggleHideResults}
           />
+        ) : activeTab === 'archive' ? (
+          <ArchiveView
+            user={user}
+            authReady={authReady}
+            archives={archives}
+            selectedDateKey={selectedArchiveDateKey}
+            onSelectDateKey={setSelectedArchiveDateKey}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
+            currentDayKey={dateKey}
+            currentDayLabel={dateLabel}
+            currentDayMatchesCount={matchesInLeagueScope.length || matches.length}
+            currentDayMatches={matchesInLeagueScope.length > 0 ? matchesInLeagueScope : matches}
+            isArchivingCurrentDay={isArchivingCurrentDay}
+            archiveProgressText={archiveProgressText}
+            onArchiveCurrentDay={handleArchiveCurrentDay}
+            onSyncDayResults={handleSyncDayResults}
+            isSyncingResults={isSyncingResults}
+            onSaveNotes={handleSaveNotes}
+            onSaveMatchNote={handleSaveMatchNote}
+            onDeleteArchive={handleDeleteArchive}
+            hideResults={hideResults}
+            onToggleHideResults={handleToggleHideResults}
+            selectedLeagueKeys={selectedLeagueKeys}
+          />
         ) : (
           <>
           <LeagueSidebar
@@ -1057,9 +1670,10 @@ export default function App() {
             onSelectAllToday={handleSelectAllToday}
             onClearAllLeagues={handleClearAllLeagues}
             onlyCheckedLeagues={onlyCheckedLeagues}
-            onOnlyCheckedLeaguesChange={setOnlyCheckedLeagues}
+            onOnlyCheckedLeaguesChange={handleOnlyCheckedLeaguesChange}
             mobileOpen={mobileSidebarOpen}
             onCloseMobile={() => setMobileSidebarOpen(false)}
+            isCloudSynced={isVerifiedUser}
           />
 
           <main className="flex-1 min-w-0 px-3 sm:px-4 pb-2.5 space-y-2">
@@ -1089,6 +1703,23 @@ export default function App() {
                       <span className="font-mono tabular-nums text-[11px] text-slate-400 dark:text-slate-500">
                         Agg. {formattedUpdatedTime}
                       </span>
+                    </>
+                  )}
+                  {isCurrentDayArchived && (
+                    <>
+                      <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">
+                        ·
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedArchiveDateKey(dateKey);
+                          setActiveTab('archive');
+                        }}
+                        className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                      >
+                        In Archivio
+                      </button>
                     </>
                   )}
                 </div>
@@ -1137,20 +1768,20 @@ export default function App() {
                 ppgMode={ppgMode}
                 onPPGModeChange={handlePPGModeChange}
                 onlyAhShift={onlyAhShift}
-                onOnlyAhShiftChange={setOnlyAhShift}
+                onOnlyAhShiftChange={handleOnlyAhShiftChange}
                 ahShiftCount={statsSummary.ahShiftCount}
                 onlyValueMatches={onlyValueMatches}
-                onOnlyValueMatchesChange={setOnlyValueMatches}
+                onOnlyValueMatchesChange={handleOnlyValueMatchesChange}
                 valueCount={statsSummary.valueCount}
                 minDiff={minDiff}
-                onMinDiffChange={setMinDiff}
+                onMinDiffChange={handleMinDiffChange}
                 oddsFilter={oddsFilter}
-                onOddsFilterChange={setOddsFilter}
+                onOddsFilterChange={handleOddsFilterChange}
                 statusFilter={statusFilter}
                 onStatusFilterChange={setStatusFilter}
                 liveCount={statsSummary.liveCount}
                 groupByLeague={groupByLeague}
-                onGroupByLeagueChange={setGroupByLeague}
+                onGroupByLeagueChange={handleGroupByLeagueChange}
                 activeLeaguesCount={statsSummary.activeLeaguesToday}
                 hasActiveFilters={hasActiveFilters}
                 onResetFilters={handleResetFilters}
@@ -1160,11 +1791,45 @@ export default function App() {
                 activeTab={activeTab}
                 onExportCsv={() => void handleExportCsv()}
                 isExportingCsv={isExportingCsv}
+                onArchiveCurrentDay={() => void handleArchiveCurrentDay()}
+                isArchivingCurrentDay={isArchivingCurrentDay}
+                isCurrentDayArchived={isCurrentDayArchived}
                 hideResults={hideResults}
                 onToggleHideResults={handleToggleHideResults}
                 onFiltersOpenChange={setToolbarFiltersOpen}
               />
             </div>
+
+            {dayOffset < -7 && isCurrentDayArchived && (
+              <div className="flex items-center justify-between gap-3 px-3 py-2 bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 rounded-md text-xs text-blue-900 dark:text-blue-200">
+                <span>
+                  Questa giornata oltre i 7 giorni è salvata integralmente nel tuo Archivio Cloud con tutte le leghe e quote pre-match.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedArchiveDateKey(dateKey);
+                    setActiveTab('archive');
+                  }}
+                  className="px-2.5 py-1 font-semibold bg-white dark:bg-slate-900 border border-blue-300 dark:border-blue-700 rounded hover:bg-blue-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                >
+                  Apri in Archivio
+                </button>
+              </div>
+            )}
+
+            {archiveBannerMessage && (
+              <div className="flex items-center justify-between gap-3 px-3 py-2 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-md text-xs text-emerald-900 dark:text-emerald-200">
+                <span>{archiveBannerMessage}</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('archive')}
+                  className="px-2.5 py-1 font-semibold bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-700 rounded hover:bg-emerald-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                >
+                  Apri Archivio
+                </button>
+              </div>
+            )}
 
             {/* Error Banner */}
             {errorMessage && (
@@ -1207,7 +1872,7 @@ export default function App() {
                 matchesInLeagueScope.length === 0 &&
                 matches.length > 0
               }
-              onShowAllLeaguesForSearch={() => setOnlyCheckedLeagues(false)}
+              onShowAllLeaguesForSearch={() => handleOnlyCheckedLeaguesChange(false)}
               visibleLimit={visibleLimit}
               onLoadMore={() => setVisibleLimit((prev) => prev + 100)}
               hideResults={hideResults}
@@ -1233,12 +1898,27 @@ export default function App() {
 
       {/* Match Detail Slide-Over Drawer */}
       <MatchDetailDrawer
-        match={activeTab === 'history' ? null : selectedMatch}
+        match={activeTab === 'history' || activeTab === 'archive' ? null : selectedMatch}
         initialPPGMode={ppgMode}
         isFavorite={selectedMatch ? favorites.has(selectedMatch.id) : false}
         onToggleFavorite={handleToggleFavorite}
         onClose={handleCloseDrawer}
         hideResults={hideResults}
+      />
+
+      <CloudAccountModal
+        open={accountModalOpen}
+        onClose={() => setAccountModalOpen(false)}
+        user={user}
+        prefsSyncStatus={prefsSyncStatus}
+        archivesCount={archives.length}
+        currentDayKey={dateKey}
+        currentDayMatchesCount={matchesInLeagueScope.length || matches.length}
+        isArchivingCurrentDay={isArchivingCurrentDay}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
+        onArchiveCurrentDay={handleArchiveCurrentDay}
+        onOpenArchiveTab={() => setActiveTab('archive')}
       />
 
       <OfflineIndicator />

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Archive,
+  Check,
   ChevronDown,
   Download,
   Eye,
@@ -12,10 +14,14 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import type { PPGMode, ViewTab } from '../types/match';
+import type {
+  OddsRangeFilter,
+  PPGMode,
+  StatusFilter,
+  ViewTab,
+} from '../types/match';
 
-export type OddsRangeFilter = 'all' | 'fav' | 'balanced' | 'underdog';
-export type StatusFilter = 'all' | 'scheduled' | 'live' | 'finished';
+export type { OddsRangeFilter, StatusFilter };
 
 interface MatchToolbarProps {
   searchQuery: string;
@@ -46,6 +52,9 @@ interface MatchToolbarProps {
   activeTab: ViewTab;
   onExportCsv: () => void;
   isExportingCsv?: boolean;
+  onArchiveCurrentDay?: () => void;
+  isArchivingCurrentDay?: boolean;
+  isCurrentDayArchived?: boolean;
   hideResults: boolean;
   onToggleHideResults: () => void;
   onFiltersOpenChange?: (open: boolean) => void;
@@ -80,6 +89,9 @@ export function MatchToolbar({
   activeTab,
   onExportCsv,
   isExportingCsv = false,
+  onArchiveCurrentDay,
+  isArchivingCurrentDay = false,
+  isCurrentDayArchived = false,
   hideResults,
   onToggleHideResults,
   onFiltersOpenChange,
@@ -512,11 +524,44 @@ export function MatchToolbar({
           </button>
         )}
 
-        {/* Right Side: Match Counter & Unified Contextual CSV Export */}
+        {/* Right Side: Match Counter, Quick Cloud Save & Unified Contextual CSV Export */}
         <div className="flex items-center gap-1.5 ml-auto shrink-0">
           <span className="hidden md:inline font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 mr-1 whitespace-nowrap">
             {shownCount}/{totalInActiveLeagues}
           </span>
+
+          {onArchiveCurrentDay && (
+            <button
+              type="button"
+              disabled={totalInActiveLeagues === 0 || isArchivingCurrentDay}
+              onClick={onArchiveCurrentDay}
+              title={
+                isCurrentDayArchived
+                  ? 'Giornata già presente in Archivio Cloud — clicca per aggiornare eventuali match mancanti/in corso'
+                  : 'Salva questa giornata nel database Cloud (risultati, PPG e quote pre-match)'
+              }
+              className={`inline-flex items-center gap-1 px-2.5 h-8 text-xs font-semibold rounded border transition-colors whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                isCurrentDayArchived
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
+                  : 'bg-blue-50 dark:bg-blue-950/50 border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60'
+              }`}
+            >
+              {isArchivingCurrentDay ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : isCurrentDayArchived ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              ) : (
+                <Archive className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isArchivingCurrentDay
+                  ? 'Salvo...'
+                  : isCurrentDayArchived
+                    ? 'Salvata'
+                    : 'Salva'}
+              </span>
+            </button>
+          )}
 
           {activeTab === 'favorites' ? (
             <button

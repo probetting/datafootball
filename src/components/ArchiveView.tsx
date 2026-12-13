@@ -10,12 +10,11 @@ import {
   FileJson,
   Lock,
   LogOut,
-  Moon,
+  MessageSquarePlus,
   RefreshCw,
   RotateCcw,
   Search,
   SlidersHorizontal,
-  Sun,
   Trash2,
   X,
 } from 'lucide-react';
@@ -61,11 +60,15 @@ interface ArchiveViewProps {
   ) => Promise<void>;
   isSyncingResults: boolean;
   onSaveNotes: (dateKey: string, notes: string) => Promise<void>;
+  onSaveMatchNote: (
+    dateKey: string,
+    matchId: string,
+    userNote: string
+  ) => Promise<void>;
   onDeleteArchive: (dateKey: string) => Promise<void>;
-  isDark: boolean;
-  onToggleTheme: () => void;
   hideResults?: boolean;
   onToggleHideResults?: () => void;
+  selectedLeagueKeys?: Set<string>;
 }
 
 type ArchiveStatusFilter = 'all' | 'finished' | 'pending' | 'ahShift';
@@ -89,11 +92,11 @@ export function ArchiveView({
   onSyncDayResults,
   isSyncingResults,
   onSaveNotes,
+  onSaveMatchNote,
   onDeleteArchive,
-  isDark,
-  onToggleTheme,
   hideResults = false,
   onToggleHideResults,
+  selectedLeagueKeys,
 }: ArchiveViewProps) {
   const [archivedMatches, setArchivedMatches] = useState<ArchivedMatchRecord[]>([]);
   const [isLoadingMatches, setIsLoadingMatches] = useState<boolean>(false);
@@ -101,6 +104,7 @@ export function ArchiveView({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<ArchiveStatusFilter>('all');
   const [outcomeFilter, setOutcomeFilter] = useState<OutcomeFilter>('all');
+  const [onlySavedLeagues, setOnlySavedLeagues] = useState<boolean>(false);
   const [ppgMode, setPPGMode] = useState<PPGMode>('overall');
   const [filtersOpen, setFiltersOpen] = useState<boolean>(false);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -108,6 +112,9 @@ export function ArchiveView({
   const [notesDraft, setNotesDraft] = useState<string>('');
   const [isSavingNotes, setIsSavingNotes] = useState<boolean>(false);
   const [notesSavedToast, setNotesSavedToast] = useState<boolean>(false);
+  const [editingNoteMatchId, setEditingNoteMatchId] = useState<string | null>(null);
+  const [matchNoteDraft, setMatchNoteDraft] = useState<string>('');
+  const [isSavingMatchNote, setIsSavingMatchNote] = useState<boolean>(false);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
@@ -141,6 +148,8 @@ export function ArchiveView({
   useEffect(() => {
     setNotesDraft(activeArchive?.notes ?? '');
     setConfirmDeleteKey(null);
+    setEditingNoteMatchId(null);
+    setMatchNoteDraft('');
   }, [activeArchive?.dateKey, activeArchive?.notes]);
 
   useEffect(() => {
@@ -263,6 +272,14 @@ export function ArchiveView({
   const filteredMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return archivedMatches.filter((m) => {
+      if (
+        onlySavedLeagues &&
+        selectedLeagueKeys &&
+        selectedLeagueKeys.size > 0 &&
+        !selectedLeagueKeys.has(m.leagueKey)
+      ) {
+        return false;
+      }
       if (q) {
         const hay = `${m.homeTeam} ${m.awayTeam} ${m.leagueName} ${m.country}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -273,15 +290,25 @@ export function ArchiveView({
       if (outcomeFilter !== 'all' && m.finalResult !== outcomeFilter) return false;
       return true;
     });
-  }, [archivedMatches, searchQuery, statusFilter, outcomeFilter]);
+  }, [
+    archivedMatches,
+    onlySavedLeagues,
+    selectedLeagueKeys,
+    searchQuery,
+    statusFilter,
+    outcomeFilter,
+  ]);
 
   const activeFiltersCount =
-    (statusFilter !== 'all' ? 1 : 0) + (outcomeFilter !== 'all' ? 1 : 0);
+    (statusFilter !== 'all' ? 1 : 0) +
+    (outcomeFilter !== 'all' ? 1 : 0) +
+    (onlySavedLeagues ? 1 : 0);
 
   const handleResetFilters = () => {
     setSearchQuery('');
     setStatusFilter('all');
     setOutcomeFilter('all');
+    setOnlySavedLeagues(false);
   };
 
   const handleSaveNotesClick = async () => {
@@ -314,27 +341,17 @@ export function ArchiveView({
     exportArchivedRecordsToCSV(currentDayKey || 'oggi', tempRecords);
   };
 
-  const themeToggleButton = (
-    <button
-      type="button"
-      onClick={onToggleTheme}
-      aria-label={isDark ? 'Passa alla modalità chiara' : 'Passa alla modalità scura'}
-      title={isDark ? 'Passa a tema chiaro' : 'Passa a tema scuro'}
-      className="inline-flex items-center gap-1.5 px-2.5 h-8 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded transition-colors whitespace-nowrap cursor-pointer shrink-0"
-    >
-      {isDark ? (
-        <>
-          <Sun className="w-3.5 h-3.5 text-amber-400" />
-          <span className="hidden sm:inline">Chiaro</span>
-        </>
-      ) : (
-        <>
-          <Moon className="w-3.5 h-3.5 text-slate-600" />
-          <span className="hidden sm:inline">Scuro</span>
-        </>
-      )}
-    </button>
-  );
+  const handleSaveMatchNoteClick = async (matchId: string) => {
+    if (!activeArchive) return;
+    setIsSavingMatchNote(true);
+    try {
+      await onSaveMatchNote(activeArchive.dateKey, matchId, matchNoteDraft);
+      setEditingNoteMatchId(null);
+      setMatchNoteDraft('');
+    } finally {
+      setIsSavingMatchNote(false);
+    }
+  };
 
   if (!authReady) {
     return (
@@ -350,18 +367,15 @@ export function ArchiveView({
     return (
       <main className="flex-1 max-w-[960px] w-full mx-auto px-4 py-8">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg p-6 space-y-4 transition-colors">
-          <div className="flex items-start justify-between gap-3">
-            <div className="space-y-1">
-              <h1 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                Archivio Storico Fine Giornata
-              </h1>
-              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-2xl">
-                Conserva a fine giornata tutte le partite dei campionati selezionati con risultati
-                finali ufficiali, PPG Overall, U5 Casa / U5 Away, quote 1X2 e linee Asian Apertura /
-                Chiusura.
-              </p>
-            </div>
-            {themeToggleButton}
+          <div className="space-y-1">
+            <h1 className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+              Archivio Storico & Sincronizzazione Cloud
+            </h1>
+            <p className="text-xs text-slate-600 dark:text-slate-400 max-w-2xl">
+              Accedi una sola volta per salvare automaticamente leghe selezionate, preferiti,
+              filtri e tema su tutti i dispositivi, e conservare le giornate complete con
+              risultati finali, PPG Overall/Split, note e quote 1X2/Asian pre-match.
+            </p>
           </div>
 
           <div className="max-w-sm pt-1 space-y-3">
@@ -481,7 +495,6 @@ export function ArchiveView({
       <main className="flex-1 min-w-0 px-3 sm:px-4 py-2.5 space-y-2">
         {!activeArchive ? (
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md p-8 text-center space-y-3 transition-colors">
-            <div className="flex justify-end">{themeToggleButton}</div>
             <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
               Archivio Storico pronto
             </h2>
@@ -632,28 +645,6 @@ export function ArchiveView({
                     <span>{hideResults ? 'Esiti nascosti' : 'Nascondi esiti'}</span>
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  onClick={onToggleTheme}
-                  aria-label={
-                    isDark ? 'Passa alla modalità chiara' : 'Passa alla modalità scura'
-                  }
-                  title={isDark ? 'Passa a tema chiaro' : 'Passa a tema scuro'}
-                  className="inline-flex items-center gap-1.5 px-2.5 h-7 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  {isDark ? (
-                    <>
-                      <Sun className="w-3 h-3 text-amber-400" />
-                      <span className="hidden sm:inline">Chiaro</span>
-                    </>
-                  ) : (
-                    <>
-                      <Moon className="w-3 h-3 text-slate-600" />
-                      <span className="hidden sm:inline">Scuro</span>
-                    </>
-                  )}
-                </button>
               </div>
             </div>
 
@@ -888,6 +879,38 @@ export function ArchiveView({
                         </div>
                       </div>
 
+                      {selectedLeagueKeys && selectedLeagueKeys.size > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            Campionati
+                          </div>
+                          <div className="grid grid-cols-2 gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded">
+                            <button
+                              type="button"
+                              onClick={() => setOnlySavedLeagues(false)}
+                              className={`py-1.5 md:py-1 text-[11px] rounded-xs cursor-pointer ${
+                                !onlySavedLeagues
+                                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-2xs'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                              }`}
+                            >
+                              Tutti dell&apos;archivio
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setOnlySavedLeagues(true)}
+                              className={`py-1.5 md:py-1 text-[11px] rounded-xs cursor-pointer ${
+                                onlySavedLeagues
+                                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 font-semibold shadow-2xs'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                              }`}
+                            >
+                              Solo miei ({selectedLeagueKeys.size})
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       {/* Mobile Confirm Action */}
                       <div className="pt-2 border-t border-slate-100 dark:border-slate-800 md:hidden">
                         <button
@@ -1010,40 +1033,104 @@ export function ArchiveView({
                               </div>
                             </td>
 
-                            {/* Teams (with pure numeric rank if stored, zero V/N/P form) */}
-                            <td className="py-1.5 px-2 align-middle min-w-[170px]">
-                              <div className="flex items-baseline gap-1 leading-snug">
-                                <span
-                                  className={`truncate ${
-                                    !hideResults && m.finalResult === '1'
-                                      ? 'font-bold text-slate-950 dark:text-white'
-                                      : 'font-medium text-slate-800 dark:text-slate-200'
+                            {/* Teams (with pure numeric rank if stored, plus compact inline match note editor) */}
+                            <td className="py-1.5 px-2 align-middle min-w-[180px]">
+                              <div className="flex items-start justify-between gap-1.5">
+                                <div className="min-w-0">
+                                  <div className="flex items-baseline gap-1 leading-snug">
+                                    <span
+                                      className={`truncate ${
+                                        !hideResults && m.finalResult === '1'
+                                          ? 'font-bold text-slate-950 dark:text-white'
+                                          : 'font-medium text-slate-800 dark:text-slate-200'
+                                      }`}
+                                    >
+                                      {m.homeTeam}
+                                    </span>
+                                    {typeof m.homeRank === 'number' && m.homeRank > 0 && (
+                                      <span className="font-mono tabular-nums text-[10px] text-slate-400 dark:text-slate-500 shrink-0">
+                                        {m.homeRank}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-baseline gap-1 leading-snug">
+                                    <span
+                                      className={`truncate ${
+                                        !hideResults && m.finalResult === '2'
+                                          ? 'font-bold text-slate-950 dark:text-white'
+                                          : 'font-medium text-slate-700 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {m.awayTeam}
+                                    </span>
+                                    {typeof m.awayRank === 'number' && m.awayRank > 0 && (
+                                      <span className="font-mono tabular-nums text-[10px] text-slate-400 dark:text-slate-500 shrink-0">
+                                        {m.awayRank}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (editingNoteMatchId === m.matchId) {
+                                      setEditingNoteMatchId(null);
+                                      setMatchNoteDraft('');
+                                    } else {
+                                      setEditingNoteMatchId(m.matchId);
+                                      setMatchNoteDraft(m.userNote || '');
+                                    }
+                                  }}
+                                  title={
+                                    m.userNote
+                                      ? `Nota: ${m.userNote}`
+                                      : 'Aggiungi nota personale su questa partita'
+                                  }
+                                  className={`p-1 rounded transition-colors shrink-0 cursor-pointer ${
+                                    m.userNote || editingNoteMatchId === m.matchId
+                                      ? 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60'
+                                      : 'text-slate-300 dark:text-slate-600 hover:text-slate-600 dark:hover:text-slate-300'
                                   }`}
                                 >
-                                  {m.homeTeam}
-                                </span>
-                                {typeof m.homeRank === 'number' && m.homeRank > 0 && (
-                                  <span className="font-mono tabular-nums text-[10px] text-slate-400 dark:text-slate-500 shrink-0">
-                                    {m.homeRank}
-                                  </span>
-                                )}
+                                  <MessageSquarePlus className="w-3.5 h-3.5" />
+                                </button>
                               </div>
-                              <div className="flex items-baseline gap-1 leading-snug">
-                                <span
-                                  className={`truncate ${
-                                    !hideResults && m.finalResult === '2'
-                                      ? 'font-bold text-slate-950 dark:text-white'
-                                      : 'font-medium text-slate-700 dark:text-slate-300'
-                                  }`}
-                                >
-                                  {m.awayTeam}
-                                </span>
-                                {typeof m.awayRank === 'number' && m.awayRank > 0 && (
-                                  <span className="font-mono tabular-nums text-[10px] text-slate-400 dark:text-slate-500 shrink-0">
-                                    {m.awayRank}
-                                  </span>
-                                )}
-                              </div>
+
+                              {editingNoteMatchId === m.matchId ? (
+                                <div className="mt-1 flex items-center gap-1">
+                                  <input
+                                    type="text"
+                                    maxLength={500}
+                                    value={matchNoteDraft}
+                                    onChange={(e) => setMatchNoteDraft(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        void handleSaveMatchNoteClick(m.matchId);
+                                      } else if (e.key === 'Escape') {
+                                        setEditingNoteMatchId(null);
+                                      }
+                                    }}
+                                    placeholder="Nota partita..."
+                                    autoFocus
+                                    className="flex-1 min-w-0 h-6 px-1.5 text-[11px] text-slate-900 dark:text-slate-100 bg-slate-50 dark:bg-slate-950 border border-blue-400 dark:border-blue-600 rounded focus:outline-none"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={isSavingMatchNote}
+                                    onClick={() => void handleSaveMatchNoteClick(m.matchId)}
+                                    className="px-1.5 h-6 text-[10px] font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded cursor-pointer disabled:opacity-50"
+                                  >
+                                    {isSavingMatchNote ? '...' : 'OK'}
+                                  </button>
+                                </div>
+                              ) : (
+                                m.userNote && (
+                                  <div className="mt-0.5 text-[10px] text-blue-700 dark:text-blue-300 truncate max-w-[230px]">
+                                    {m.userNote}
+                                  </div>
+                                )
+                              )}
                             </td>
 
                             {/* Final Score & Locked Outcome */}

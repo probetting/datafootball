@@ -371,6 +371,52 @@
           "type": "array",
           "description": "Elenco degli ID dei match contrassegnati come preferiti."
         },
+        "minDiff": {
+          "type": "number",
+          "description": "Soglia minima filtro divario assoluto PPG."
+        },
+        "oddsFilter": {
+          "type": "string",
+          "description": "Fascia quota favorita 1X2 selezionata nei filtri.",
+          "enum": ["all", "fav", "balanced", "underdog"],
+          "minLength": 3,
+          "maxLength": 16
+        },
+        "onlyAhShift": {
+          "type": "boolean",
+          "description": "Filtro attivo solo partite con cambio spread Asian."
+        },
+        "onlyValueMatches": {
+          "type": "boolean",
+          "description": "Filtro attivo solo partite Valore PPG/Quota."
+        },
+        "sortField": {
+          "type": "string",
+          "description": "Colonna di ordinamento attiva nella tabella partite.",
+          "enum": [
+            "league",
+            "kickoff",
+            "homeOverallPPG",
+            "awayOverallPPG",
+            "overallDiff",
+            "homeSplitPPG",
+            "awaySplitPPG",
+            "splitDiff",
+            "odd1",
+            "oddX",
+            "odd2",
+            "ahShift"
+          ],
+          "minLength": 4,
+          "maxLength": 24
+        },
+        "sortDirection": {
+          "type": "string",
+          "description": "Direzione di ordinamento tabella partite.",
+          "enum": ["asc", "desc"],
+          "minLength": 3,
+          "maxLength": 4
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

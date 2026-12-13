@@ -7,7 +7,12 @@ import {
   type DocumentData,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../lib/firebase';
-import type { PPGMode } from '../types/match';
+import type {
+  OddsRangeFilter,
+  PPGMode,
+  SortDirection,
+  SortField,
+} from '../types/match';
 
 export interface SyncedUserPreferences {
   selectedLeagueKeys: string[];
@@ -17,6 +22,12 @@ export interface SyncedUserPreferences {
   hideResults: boolean;
   groupByLeague: boolean;
   favoriteMatchIds: string[];
+  minDiff: number;
+  oddsFilter: OddsRangeFilter;
+  onlyAhShift: boolean;
+  onlyValueMatches: boolean;
+  sortField: SortField;
+  sortDirection: SortDirection;
 }
 
 export type PreferencesSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
@@ -26,6 +37,28 @@ const MAX_SELECTED_LEAGUES = 500;
 const MAX_LEAGUE_KEY_LEN = 160;
 const MAX_FAVORITE_IDS = 400;
 const MAX_FAVORITE_ID_LEN = 128;
+
+const VALID_ODDS_FILTERS = new Set<OddsRangeFilter>([
+  'all',
+  'fav',
+  'balanced',
+  'underdog',
+]);
+
+const VALID_SORT_FIELDS = new Set<SortField>([
+  'league',
+  'kickoff',
+  'homeOverallPPG',
+  'awayOverallPPG',
+  'overallDiff',
+  'homeSplitPPG',
+  'awaySplitPPG',
+  'splitDiff',
+  'odd1',
+  'oddX',
+  'odd2',
+  'ahShift',
+]);
 
 function sanitizeUid(raw: string): string {
   const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
@@ -52,16 +85,25 @@ function sanitizeStringList(
   return keepLatest ? deduped.slice(-maxItems) : deduped.slice(0, maxItems);
 }
 
+function sanitizeMinDiff(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
+  const clamped = Math.max(0, Math.min(3, Number(raw.toFixed(2))));
+  return clamped;
+}
+
 export function sanitizeUserPreferences(
   raw: Partial<SyncedUserPreferences> | DocumentData | undefined | null
 ): SyncedUserPreferences {
   const data = raw ?? {};
+  const rawOdds = typeof data.oddsFilter === 'string' ? (data.oddsFilter as OddsRangeFilter) : 'all';
+  const rawSort = typeof data.sortField === 'string' ? (data.sortField as SortField) : 'league';
+
   return {
     selectedLeagueKeys: sanitizeStringList(
       data.selectedLeagueKeys,
       MAX_SELECTED_LEAGUES,
       MAX_LEAGUE_KEY_LEN,
-      false
+      true
     ),
     onlyCheckedLeagues:
       typeof data.onlyCheckedLeagues === 'boolean' ? data.onlyCheckedLeagues : true,
@@ -75,6 +117,13 @@ export function sanitizeUserPreferences(
       MAX_FAVORITE_ID_LEN,
       true
     ),
+    minDiff: sanitizeMinDiff(data.minDiff),
+    oddsFilter: VALID_ODDS_FILTERS.has(rawOdds) ? rawOdds : 'all',
+    onlyAhShift: typeof data.onlyAhShift === 'boolean' ? data.onlyAhShift : false,
+    onlyValueMatches:
+      typeof data.onlyValueMatches === 'boolean' ? data.onlyValueMatches : false,
+    sortField: VALID_SORT_FIELDS.has(rawSort) ? rawSort : 'league',
+    sortDirection: data.sortDirection === 'desc' ? 'desc' : 'asc',
   };
 }
 
@@ -88,6 +137,12 @@ export function computePreferencesHash(prefs: SyncedUserPreferences): string {
     hideResults: clean.hideResults,
     groupByLeague: clean.groupByLeague,
     favoriteMatchIds: [...clean.favoriteMatchIds].sort(),
+    minDiff: clean.minDiff,
+    oddsFilter: clean.oddsFilter,
+    onlyAhShift: clean.onlyAhShift,
+    onlyValueMatches: clean.onlyValueMatches,
+    sortField: clean.sortField,
+    sortDirection: clean.sortDirection,
   });
 }
 
