@@ -51,8 +51,8 @@ service cloud.firestore {
       return val is int && val >= minVal && val <= maxVal;
     }
 
-    function isBoundedNum(val, minVal, maxVal) {
-      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    function isNum(val, minVal, maxVal) {
+      return val is number && val >= minVal && val <= maxVal;
     }
 
     function incoming() {
@@ -65,24 +65,29 @@ service cloud.firestore {
 
     // Score-Outcome invariant helper for ArchivedMatch
     function hasConsistentMatchOutcome(data) {
+      let s = data.status;
+      let h = data.homeScore;
+      let a = data.awayScore;
+      let r = data.finalResult;
       return (
-        data.status == 'finished' &&
-        data.homeScore >= 0 &&
-        data.awayScore >= 0 &&
+        s == 'finished' &&
+        h >= 0 &&
+        a >= 0 &&
         (
-          (data.homeScore > data.awayScore && data.finalResult == '1') ||
-          (data.homeScore == data.awayScore && data.finalResult == 'X') ||
-          (data.homeScore < data.awayScore && data.finalResult == '2')
+          (h > a && r == '1') ||
+          (h == a && r == 'X') ||
+          (h < a && r == '2')
         )
       ) || (
-        data.status in ['scheduled', 'live', 'postponed'] &&
-        data.finalResult == '-'
+        s in ['scheduled', 'live', 'postponed'] &&
+        r == '-'
       );
     }
 
     // Validation Blueprint: DailyArchive
     function isValidDailyArchive(data, userId, dateKey) {
-      return data.keys().hasAll([
+      let k = data.keys();
+      return k.hasAll([
           'ownerId',
           'dateKey',
           'dateLabel',
@@ -94,7 +99,7 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        data.keys().hasOnly([
+        k.hasOnly([
           'ownerId',
           'dateKey',
           'dateLabel',
@@ -106,10 +111,8 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        isValidId(data.ownerId) &&
         data.ownerId == request.auth.uid &&
         data.ownerId == userId &&
-        isValidDateKey(data.dateKey) &&
         data.dateKey == dateKey &&
         isBoundedString(data.dateLabel, 1, 120) &&
         isBoundedString(data.notes, 0, 1000) &&
@@ -122,7 +125,8 @@ service cloud.firestore {
     }
 
     function hasArchivedMatchKeys(data) {
-      return data.keys().hasAll([
+      let k = data.keys();
+      return k.hasAll([
           'ownerId',
           'dateKey',
           'matchId',
@@ -164,7 +168,7 @@ service cloud.firestore {
           'createdAt',
           'updatedAt'
         ]) &&
-        data.keys().hasOnly([
+        k.hasOnly([
           'ownerId',
           'dateKey',
           'matchId',
@@ -211,12 +215,11 @@ service cloud.firestore {
     }
 
     function hasValidMatchMeta(data, userId, dateKey, matchId) {
-      return isValidId(data.ownerId) &&
-        data.ownerId == request.auth.uid &&
+      let hr = 'homeRank' in data ? data.homeRank : -1;
+      let ar = 'awayRank' in data ? data.awayRank : -1;
+      return data.ownerId == request.auth.uid &&
         data.ownerId == userId &&
-        isValidDateKey(data.dateKey) &&
         data.dateKey == dateKey &&
-        isValidId(data.matchId) &&
         data.matchId == matchId &&
         isBoundedInt(data.kickoffTimestamp, 0, 4102444800) &&
         isBoundedString(data.kickoffTime, 1, 16) &&
@@ -225,43 +228,41 @@ service cloud.firestore {
         isBoundedString(data.leagueName, 1, 140) &&
         isBoundedString(data.homeTeam, 1, 120) &&
         isBoundedString(data.awayTeam, 1, 120) &&
-        (!('homeRank' in data) || isBoundedInt(data.homeRank, -1, 200)) &&
-        (!('awayRank' in data) || isBoundedInt(data.awayRank, -1, 200));
+        hr is int && hr >= -1 && hr <= 200 &&
+        ar is int && ar >= -1 && ar <= 200;
     }
 
     function hasValidMatchScoresAndPPG(data) {
-      return isBoundedString(data.status, 4, 16) &&
-        data.status in ['scheduled', 'live', 'finished', 'postponed'] &&
+      return data.status in ['scheduled', 'live', 'finished', 'postponed'] &&
         isBoundedInt(data.homeScore, -1, 99) &&
         isBoundedInt(data.awayScore, -1, 99) &&
-        isBoundedString(data.finalResult, 1, 1) &&
         data.finalResult in ['-', '1', 'X', '2'] &&
         hasConsistentMatchOutcome(data) &&
-        isBoundedNum(data.homeOverallPPG, -1, 3) &&
-        isBoundedNum(data.awayOverallPPG, -1, 3) &&
-        isBoundedNum(data.homeSplitPPG, -1, 3) &&
-        isBoundedNum(data.awaySplitPPG, -1, 3) &&
+        isNum(data.homeOverallPPG, -1, 3) &&
+        isNum(data.awayOverallPPG, -1, 3) &&
+        isNum(data.homeSplitPPG, -1, 3) &&
+        isNum(data.awaySplitPPG, -1, 3) &&
         isBoundedString(data.homeForm, 0, 16) &&
         isBoundedString(data.awayForm, 0, 16);
     }
 
     function hasValidMatchMarkets(data) {
-      return isBoundedNum(data.odd1, -1, 1000) &&
-        isBoundedNum(data.oddX, -1, 1000) &&
-        isBoundedNum(data.odd2, -1, 1000) &&
-        isBoundedNum(data.over25, -1, 1000) &&
-        isBoundedNum(data.under25, -1, 1000) &&
-        isBoundedNum(data.bttsYes, -1, 1000) &&
-        isBoundedNum(data.bttsNo, -1, 1000) &&
+      return isNum(data.odd1, -1, 1000) &&
+        isNum(data.oddX, -1, 1000) &&
+        isNum(data.odd2, -1, 1000) &&
+        isNum(data.over25, -1, 1000) &&
+        isNum(data.under25, -1, 1000) &&
+        isNum(data.bttsYes, -1, 1000) &&
+        isNum(data.bttsNo, -1, 1000) &&
         data.hasAsian is bool &&
         isBoundedString(data.ahBookmaker, 0, 60) &&
-        isBoundedNum(data.ahOpenLine, -20, 20) &&
-        isBoundedNum(data.ahOpenHome, -1, 100) &&
-        isBoundedNum(data.ahOpenAway, -1, 100) &&
-        isBoundedNum(data.ahCloseLine, -20, 20) &&
-        isBoundedNum(data.ahCloseHome, -1, 100) &&
-        isBoundedNum(data.ahCloseAway, -1, 100) &&
-        isBoundedNum(data.ahLineDelta, -20, 20) &&
+        isNum(data.ahOpenLine, -20, 20) &&
+        isNum(data.ahOpenHome, -1, 100) &&
+        isNum(data.ahOpenAway, -1, 100) &&
+        isNum(data.ahCloseLine, -20, 20) &&
+        isNum(data.ahCloseHome, -1, 100) &&
+        isNum(data.ahCloseAway, -1, 100) &&
+        isNum(data.ahLineDelta, -20, 20) &&
         data.ahLineShifted is bool &&
         isBoundedString(data.userNote, 0, 500) &&
         data.createdAt is timestamp &&
@@ -276,10 +277,10 @@ service cloud.firestore {
         hasValidMatchMarkets(data);
     }
 
-    // Master Gate helper: ensures parent DailyArchive exists and belongs to the caller
+    // Master Gate helper: ensures parent DailyArchive exists and belongs to the caller (single read)
     function hasParentArchive(userId, dateKey) {
-      return exists(/databases/$(database)/documents/users/$(userId)/archives/$(dateKey)) &&
-        get(/databases/$(database)/documents/users/$(userId)/archives/$(dateKey)).data.ownerId == request.auth.uid;
+      let parent = get(/databases/$(database)/documents/users/$(userId)/archives/$(dateKey));
+      return parent != null && parent.data.ownerId == request.auth.uid;
     }
 
     // Collection 1: DailyArchive
@@ -332,8 +333,8 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidDateKey(dateKey) &&
           isValidId(matchId) &&
-          hasParentArchive(userId, dateKey) &&
-          (resource == null || existing().ownerId == request.auth.uid);
+          (resource == null || existing().ownerId == request.auth.uid) &&
+          hasParentArchive(userId, dateKey);
 
         allow list: if isVerifiedOwner(userId);
 
@@ -341,22 +342,22 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidDateKey(dateKey) &&
           isValidId(matchId) &&
-          hasParentArchive(userId, dateKey) &&
           isValidArchivedMatch(incoming(), userId, dateKey, matchId) &&
           incoming().createdAt == request.time &&
-          incoming().updatedAt == request.time;
+          incoming().updatedAt == request.time &&
+          hasParentArchive(userId, dateKey);
 
         allow update: if isVerifiedOwner(userId) &&
           isValidId(userId) &&
           isValidDateKey(dateKey) &&
           isValidId(matchId) &&
-          hasParentArchive(userId, dateKey) &&
           isValidArchivedMatch(incoming(), userId, dateKey, matchId) &&
           incoming().ownerId == existing().ownerId &&
           incoming().dateKey == existing().dateKey &&
           incoming().matchId == existing().matchId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
+          hasParentArchive(userId, dateKey) &&
           (
             // Action 1: Edit personal match note (allowed before and after match completion without altering locked results/odds)
             incoming().diff(existing()).affectedKeys().hasOnly(['userNote', 'updatedAt']) ||
@@ -403,8 +404,8 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidDateKey(dateKey) &&
           isValidId(matchId) &&
-          hasParentArchive(userId, dateKey) &&
-          existing().ownerId == request.auth.uid;
+          existing().ownerId == request.auth.uid &&
+          hasParentArchive(userId, dateKey);
       }
     }
 
@@ -470,7 +471,7 @@ service cloud.firestore {
             data.favoriteMatchIds[0].size() <= 128
           )
         ) &&
-        (!('minDiff' in data) || isBoundedNum(data.minDiff, 0, 3)) &&
+        (!('minDiff' in data) || isNum(data.minDiff, 0, 3)) &&
         (!('oddsFilter' in data) || (
           isBoundedString(data.oddsFilter, 3, 16) &&
           data.oddsFilter in ['all', 'fav', 'balanced', 'underdog']
